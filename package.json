@@ -1,14 +1,13 @@
 {
   "name": "pharos-lanes",
   "version": "0.2.0",
-  "description": "Preflight and parallel-safety checks for Pharos sponsored (0x53) transactions: rejections, declines, revert quota burn, gas bloat, and serialized sponsor policies — before you sign.",
+  "description": "Preflight and parallel-safety checks for Pharos sponsored (0x53) transactions: rejections, declines, revert quota burn, gas bloat, and serialized sponsor policies \u00e2\u20ac\u201d before you sign.",
   "type": "module",
   "bin": {
     "pharos-lanes": "dist/cli.js"
   },
   "main": "dist/index.js",
   "files": [
-    "dist",
     "dist",
     "contracts",
     "README.md",
@@ -18,7 +17,7 @@
     "build": "tsc",
     "dev": "tsx src/cli.ts",
     "probe": "node scripts/decline-probe.cjs",
-    "test": "tsc && node --test test/analyze.test.mjs test/preflight.test.mjs",
+    "test": "tsc && node --test test/analyze.test.mjs test/preflight.test.mjs test/attribute.test.mjs",
     "prepublishOnly": "npm test",
     "snapshot": "node scripts/snapshot.cjs",
     "boundaries": "node scripts/boundaries.mjs"

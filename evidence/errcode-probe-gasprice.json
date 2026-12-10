@@ -1,0 +1,10 @@
+{
+  "payer": "0x0873E89858D3B08da1B7Bd63a8846a12FfdB1356",
+  "capGwei": "20.0",
+  "maxFeeGwei": "25.0",
+  "sender": "0x31393E9bBAe69978087A11d9814Eb27cd7F84Bd2",
+  "rejected": {
+    "code": "UNKNOWN_ERROR",
+    "message": "errcode: 165, errmsg: TX_SPONSOR_GASPRICE_TOO_HIGH"
+  }
+}

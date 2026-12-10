@@ -1,0 +1,85 @@
+{
+  "description": "Every on-chain claim in SUBMISSION_PROOF.md, in machine-checkable form. `npx pharos-lanes verify evidence/claims.json` re-derives each from chain state (receipt, balances, nonce, remainingBudgetWei and raw storage at N-1 vs N). Exit 0 = all hold.",
+  "chainId": 688689,
+  "slots": {
+    "challengeSponsor.budget[A]": "0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x9bb928ce5607cb68a1207f78b81dc9c829155145e7cbb868fd3c88feeb2667b0",
+    "challengeSponsor.budget[B]": "0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x7149272b6ba57d799dee52f3dcf0aa169cb025f813674fa3e5e2c666b138b2f0",
+    "challengeSponsor.slot1": "0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x0000000000000000000000000000000000000000000000000000000000000001",
+    "hotSlotSponsor.totalSponsored": "0x0d53e57c39b9b7e38ca1fbfb8a9528cba7ec90fa:0x0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "claims": [
+    {
+      "id": "B3-c-declined",
+      "tx": "0xb82510ae5c6e4a8b609fb119d13e499004ddb166cdd673b95ad0412bca4ad33c",
+      "claim": "Boundary 3 (Cat. A): zero-quota C is declined; C pays the fee; no quota moves; no sponsor slot written",
+      "expect": {
+        "status": 0, "feeBearer": "sender", "outcome": "declined-sender-paid",
+        "feeWei": "29120000000000", "senderBalanceDeltaWei": "-29120000000000", "quotaDeltaWei": "0",
+        "unchanged": [
+          "0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x9bb928ce5607cb68a1207f78b81dc9c829155145e7cbb868fd3c88feeb2667b0",
+          "0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x7149272b6ba57d799dee52f3dcf0aa169cb025f813674fa3e5e2c666b138b2f0",
+          "0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x0000000000000000000000000000000000000000000000000000000000000001"
+        ]
+      }
+    },
+    {
+      "id": "B3b-a-tamper",
+      "tx": "0x7285853890d6a5fe00f6686747d679bfe61a8527c98238459cf4ea5ef3957891",
+      "claim": "Boundary 3 (Cat. A): A with gasLimit 300001 > cap is declined (GasLimitTooHigh); A pays; A's budget untouched",
+      "expect": {
+        "status": 0, "feeBearer": "sender", "outcome": "declined-sender-paid",
+        "feeWei": "28318000000000", "quotaDeltaWei": "0",
+        "unchanged": ["0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x9bb928ce5607cb68a1207f78b81dc9c829155145e7cbb868fd3c88feeb2667b0"]
+      }
+    },
+    {
+      "id": "B-control",
+      "tx": "0x6ddfe86fa1a07c03c9615e0b7971e9c108f1c7d206aea39a3cb6da7a69b6d7d8",
+      "claim": "Clean control + Boundary 1 (Cat. B): B's sponsored run(1) succeeds, payer pays, B's quota −53477×10 gwei; only B's slot moves",
+      "expect": {
+        "status": 1, "feeBearer": "payer", "outcome": "sponsored-success",
+        "feeWei": "34266000000000", "senderBalanceDeltaWei": "0", "quotaDeltaWei": "-534770000000000",
+        "written": ["0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x7149272b6ba57d799dee52f3dcf0aa169cb025f813674fa3e5e2c666b138b2f0"],
+        "unchanged": [
+          "0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x9bb928ce5607cb68a1207f78b81dc9c829155145e7cbb868fd3c88feeb2667b0",
+          "0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x0000000000000000000000000000000000000000000000000000000000000001"
+        ]
+      }
+    },
+    {
+      "id": "B1+B2-a-revert",
+      "tx": "0x83685dae613c58f0046c4ff926331729b37f764c7ab2f55d25e6a98a4ace808d",
+      "claim": "Boundary 1 + 2 (Cat. B): A's approved run(0) reverts; payer still pays; A's quota −0.0015 (full reserve); only A's slot moves",
+      "expect": {
+        "status": 0, "feeBearer": "payer", "outcome": "sponsored-target-revert",
+        "feeWei": "34233000000000", "senderBalanceDeltaWei": "0", "quotaDeltaWei": "-1500000000000000",
+        "written": ["0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x9bb928ce5607cb68a1207f78b81dc9c829155145e7cbb868fd3c88feeb2667b0"],
+        "unchanged": [
+          "0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x7149272b6ba57d799dee52f3dcf0aa169cb025f813674fa3e5e2c666b138b2f0",
+          "0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x0000000000000000000000000000000000000000000000000000000000000001"
+        ]
+      }
+    },
+    {
+      "id": "B2-control-direct",
+      "tx": "0x08ef0c0025abd1c3b49e422c37407298ae0d2507b0fe75cee2bb343a31cb9d31",
+      "claim": "Boundary 2 control: a direct self-paid willPay from A is charged to A and leaves A's budget untouched",
+      "expect": {
+        "status": 1, "feeBearer": "sender", "outcome": "direct", "feeWei": "29950000000000",
+        "unchanged": ["0xfa219f1493d5ee63cebc266327e40f0a299d431b:0x9bb928ce5607cb68a1207f78b81dc9c829155145e7cbb868fd3c88feeb2667b0"]
+      }
+    },
+    {
+      "id": "hotslot-A",
+      "tx": "0x7aef4f20dbb49167216291488388e042e65a210f5a368a5efecfada10b5ba26d",
+      "claim": "Serialization caught: HotSlotSponsor's willPay from A writes the GLOBAL counter (slot 0)",
+      "expect": { "status": 1, "written": ["0x0d53e57c39b9b7e38ca1fbfb8a9528cba7ec90fa:0x0000000000000000000000000000000000000000000000000000000000000000"] }
+    },
+    {
+      "id": "hotslot-C",
+      "tx": "0xecce05b664ae6c5430b16546cc6b9eab1d59ff05c949cdea77f5ded9ba5f7e92",
+      "claim": "Serialization caught: HotSlotSponsor's willPay from C writes the SAME global slot 0 → every sender conflicts",
+      "expect": { "status": 1, "written": ["0x0d53e57c39b9b7e38ca1fbfb8a9528cba7ec90fa:0x0000000000000000000000000000000000000000000000000000000000000000"] }
+    }
+  ]
+}

@@ -97,9 +97,20 @@ async function tryCall(p: JsonRpcProvider, to: string, data: string, from?: stri
 }
 
 /**
+ * Pre-inclusion rejection codes as the Atlantic node returns them. The starter kit's table says 159/160/161;
+ * on Atlantic the gas-price refusal is errcode 165 (verified live: evidence/errcode-probe-gasprice.json).
+ * Below-water-level is reported as 164 by other teams (unverified by us). Names are what matter.
+ */
+export const REJECTIONS = {
+  gasPriceTooHigh: 'TX_SPONSOR_GASPRICE_TOO_HIGH (errcode 165, verified on Atlantic)',
+  belowWaterLevel: 'TX_SPONSOR_BELOW_WATER_LEVEL (errcode 164 reported on Atlantic; kit lists 159)',
+  withdrawPending: 'TX_SPONSOR_WITHDRAW_PENDING (kit lists 161)',
+} as const;
+
+/**
  * Everything worth knowing before signing a sponsored (0x53) tx — without sending anything.
- * Covers the pre-inclusion rejections (codes 159/160/161), the sponsor's decision, target reverts that
- * would still burn quota, gasLimit bloat that over-reserves quota, and parallel safety (Lanes).
+ * Covers the pre-inclusion rejections, the sponsor's decision, target reverts that would still burn quota,
+ * gasLimit bloat that over-reserves quota, the node's own sponsored simulation, and parallel safety (Lanes).
  */
 export async function preflight(p: JsonRpcProvider, input: PreflightInput): Promise<PreflightResult> {
   const checks: Check[] = [];
@@ -140,7 +151,7 @@ export async function preflight(p: JsonRpcProvider, input: PreflightInput): Prom
   else
     add({ id: 'fee-floor', status: 'pass', title: 'Fee floor', detail: `maxFeePerGas ${formatUnits(maxFeePerGas, 'gwei')} gwei ≥ baseFee ${formatUnits(baseFee, 'gwei')} gwei` });
 
-  // 5. Registry: pending exit (161), gas-price cap (160), water level (159)
+  // 5. Registry: pending exit, gas-price cap, water level
   const reg = async (fn: string, args: unknown[] = []) =>
     registryIface.decodeFunctionResult(fn, await p.call({ to: SPONSOR_REGISTRY, data: registryIface.encodeFunctionData(fn, args) }));
   try {
@@ -149,19 +160,19 @@ export async function preflight(p: JsonRpcProvider, input: PreflightInput): Prom
     ]);
     if (regPaused) add({ id: 'registry-paused', status: 'fail', title: 'Registry', detail: 'SponsorRegistry is paused' });
     add(wd[0] > 0n
-      ? { id: 'payer-exit', status: 'fail', title: 'Payer exit', detail: `exit of ${formatEther(wd[0])} PROS pending — sponsors nothing (TX_SPONSOR_WITHDRAW_PENDING, 161)`, fix: 'Pick another sponsor.' }
+      ? { id: 'payer-exit', status: 'fail', title: 'Payer exit', detail: `exit of ${formatEther(wd[0])} PROS pending — sponsors nothing — ${REJECTIONS.withdrawPending}`, fix: 'Pick another sponsor.' }
       : { id: 'payer-exit', status: 'pass', title: 'Payer exit', detail: 'no exit pending' });
     if (cap === 0n)
-      add({ id: 'gas-price-cap', status: 'fail', title: 'Gas-price cap', detail: 'payer has no cap set in SponsorRegistry — not a funded sponsor', fix: 'The sponsor owner must lock funds and setMaxGasPrice.' });
+      add({ id: 'gas-price-cap', status: 'fail', title: 'Gas-price cap', detail: `payer has no cap set in SponsorRegistry — not a funded sponsor; the RPC refuses every tx (${REJECTIONS.gasPriceTooHigh})`, fix: 'The sponsor owner must lock funds and setMaxGasPrice.' });
     else
       add(maxFeePerGas <= cap
         ? { id: 'gas-price-cap', status: 'pass', title: 'Gas-price cap', detail: `${formatUnits(maxFeePerGas, 'gwei')} gwei ≤ payer cap ${formatUnits(cap, 'gwei')} gwei` }
-        : { id: 'gas-price-cap', status: 'fail', title: 'Gas-price cap', detail: `${formatUnits(maxFeePerGas, 'gwei')} gwei > payer cap ${formatUnits(cap, 'gwei')} gwei — RPC rejects (TX_SPONSOR_GASPRICE_TOO_HIGH, 160)`, fix: `Sign with maxFeePerGas ≤ ${formatUnits(cap, 'gwei')} gwei.` });
+        : { id: 'gas-price-cap', status: 'fail', title: 'Gas-price cap', detail: `${formatUnits(maxFeePerGas, 'gwei')} gwei > payer cap ${formatUnits(cap, 'gwei')} gwei — the RPC rejects it before inclusion: ${REJECTIONS.gasPriceTooHigh}`, fix: `Sign with maxFeePerGas ≤ ${formatUnits(cap, 'gwei')} gwei.` });
     const water = cap * WATER_LEVEL_GAS;
     if (cap > 0n)
       add(locked >= water
         ? { id: 'water-level', status: 'pass', title: 'Water level', detail: `locked ${formatEther(locked)} PROS ≥ ~${formatEther(water)} PROS needed at a ${formatUnits(cap, 'gwei')} gwei cap` }
-        : { id: 'water-level', status: locked >= (water * 9n) / 10n ? 'warn' : 'fail', title: 'Water level', detail: `locked ${formatEther(locked)} PROS < ~${formatEther(water)} PROS (estimate) — likely TX_SPONSOR_BELOW_WATER_LEVEL (159)`, fix: 'The sponsor needs more locked balance, or a lower cap.' });
+        : { id: 'water-level', status: locked >= (water * 9n) / 10n ? 'warn' : 'fail', title: 'Water level', detail: `locked ${formatEther(locked)} PROS < ~${formatEther(water)} PROS (estimate) — likely ${REJECTIONS.belowWaterLevel}`, fix: 'The sponsor needs more locked balance, or a lower cap.' });
   } catch (e) {
     add({ id: 'registry', status: 'warn', title: 'Registry', detail: `could not read SponsorRegistry: ${errText(e)}` });
   }
@@ -239,7 +250,29 @@ export async function preflight(p: JsonRpcProvider, input: PreflightInput): Prom
       fix: 'Fix the call inputs; never send a sponsored tx whose target reverts.',
     });
 
-  // 10. Parallel safety (Lanes): footprint vs peers and/or real txs through this sponsor
+  // 10. Node-native sponsored simulation: eth_call carrying payer/payerData runs willPay and then the call,
+  //     exactly as the node would. A cross-check on checks 5–9 — disagreement means something we model is off.
+  try {
+    await p.send('eth_call', [{
+      from: sender, to: target, data: input.data, value: toQuantity(value),
+      gas: toQuantity(gasLimit), maxFeePerGas: toQuantity(maxFeePerGas), maxPriorityFeePerGas: toQuantity(tip),
+      payer: sponsor, payerData: input.payerData ?? '0x',
+    }, 'latest']);
+    add(approved === false
+      ? { id: 'node-sim', status: 'warn', title: 'Node simulation', detail: 'the node runs the sponsored call successfully, but willPay as the sender said false — sponsor logic differs from our model', fix: 'Trust neither blindly: run with --json and compare, or test with a tiny tx.' }
+      : { id: 'node-sim', status: 'pass', title: 'Node simulation', detail: 'eth_call with payer/payerData (willPay + call, run by the node) succeeds — agrees with the checks above' });
+  } catch (e) {
+    const why = revertReason(e);
+    const rejected = /errcode|TX_SPONSOR|TX_GAS_PAYER/i.test(why);
+    const explained = approved === false || sim !== null || checks.some(c => c.status === 'fail');
+    add(rejected
+      ? { id: 'node-sim', status: 'fail', title: 'Node simulation', detail: `the node refuses it: ${why}`, fix: 'Fix the rejection above before signing.' }
+      : explained
+        ? { id: 'node-sim', status: 'info', title: 'Node simulation', detail: `the node's sponsored eth_call fails too (${why}) — agrees with the failures above` }
+        : { id: 'node-sim', status: 'warn', title: 'Node simulation', detail: `every individual check passed, but the node's sponsored eth_call fails: ${why}`, fix: 'Something outside our model fails (payer-side state, gas): do not send until it passes.' });
+  }
+
+  // 11. Parallel safety (Lanes): footprint vs peers and/or real txs through this sponsor
   let lanes: Report | null = null;
   if (code !== '0x') {
     const opts = { sponsor, calls: [{ to: target, value, data: input.data }], gasLimit, maxFeePerGas };

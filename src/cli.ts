@@ -7,6 +7,8 @@ import { preflight, PreflightResult, CheckStatus } from './preflight.js';
 import { footprint } from './footprint.js';
 import { recentSponsoredTxs, writeEvidence, WriteEvidence, HISTORY_LOOKBACK_BLOCKS } from './history.js';
 import { analyze, Report } from './analyze.js';
+import { attribute, Attribution } from './attribute.js';
+import { verifyClaims, Claim, ClaimResult } from './verify.js';
 
 const DEFAULTS = {
   rpc: 'https://atlantic.dplabs-internal.com',
@@ -19,11 +21,17 @@ const HELP = `pharos-lanes — preflight & parallel-safety diagnostics for Pharo
 
 Usage:
   pharos-lanes preflight --sender <addr|A> [options]   Everything to check before signing one sponsored tx:
-      sender activation, fee floor, payer exit (161), gas-price cap (160), water level (159),
+      sender activation, fee floor, payer exit, gas-price cap (errcode 165), water level,
       gas sizing / quota bloat, sponsor decision + reason, quota headroom, target revert
-      (which would still burn quota), and parallel safety. Exit: 0 GO, 3 WARN, 4 BLOCK.
+      (which would still burn quota), the node's own sponsored simulation, and parallel safety.
+      Exit: 0 GO, 3 WARN, 4 BLOCK.
   pharos-lanes check --senders <list> [options]        Parallel-safety report across several senders.
       Exit: 0 safe/at-risk, 2 serialized.
+  pharos-lanes attribute <txhash>[,<txhash>...]        Who REALLY paid for mined txs: sender balance N-1 -> N,
+      nonce, fee, quota delta. Never trusts receipt.payer (declined txs name the sponsor too).
+      Says UNRESOLVED instead of guessing. Exit: 0, or 5 if any tx is unresolved.
+  pharos-lanes verify [claims.json]                    Re-check every committed claim against the chain
+      (default: evidence/claims.json). Exit: 0 all hold, 6 any mismatch.
 
 Preflight-only options:
   --sender <addr|A>   The sender to check
@@ -46,7 +54,7 @@ Options:
   --json              Print the full report as JSON
   --md                Print a Markdown report (for docs / submission proof)
 
-Nothing is ever sent: every check is eth_call / eth_createAccessList / eth_getStorageAt.`;
+Nothing is ever sent: every check is eth_call / eth_createAccessList / eth_getStorageAt / receipts.`;
 
 function loadEnv(file: string): Record<string, string> {
   if (!fs.existsSync(file)) return {};
@@ -167,6 +175,39 @@ function preflightMarkdown(r: PreflightResult, labels: Map<string, string>): str
   return L.join('\n');
 }
 
+const OUTCOME_TEXT: Record<Attribution['outcome'], string> = {
+  'sponsored-success': '✅ sponsored — payer paid',
+  'sponsored-target-revert': '⚠️  sponsored, call reverted — payer paid, quota burned',
+  'declined-sender-paid': '⛔ declined — SENDER paid',
+  'direct': 'ℹ️  direct tx — sender paid',
+  'unresolved': '❓ UNRESOLVED',
+};
+
+function printAttribution(a: Attribution) {
+  const g = (w: string) => `${formatUnits(BigInt(w), 18)} PROS`;
+  console.log(`\n${a.tx}\n  block ${a.block} · type ${a.type} · status ${a.status} · sender ${a.sender}${a.namedPayer ? ` · named payer ${a.namedPayer}` : ''}`);
+  console.log(`  ${OUTCOME_TEXT[a.outcome]}  (fee bearer: ${a.feeBearer})`);
+  console.log(`  fee ${g(a.feeWei)} = ${a.gasUsed} gas × ${formatUnits(BigInt(a.effectiveGasPrice), 'gwei')} gwei · sender balance Δ ${g(a.senderBalance.deltaWei)}` +
+    (a.quota ? ` · quota Δ ${g(a.quota.deltaWei)} (reserve ${g(a.reserveWei)})` : ''));
+  console.log(`  ${a.explanation}`);
+  if (a.receiptPayerMisleading) console.log('  note: receipt.payer is set, but the sender paid — never attribute from the receipt label alone');
+}
+
+function attributionMarkdown(list: Attribution[]): string {
+  const g = (w: string) => formatUnits(BigInt(w), 18);
+  const L = ['| Tx | Block | Type | Status | Outcome | Fee bearer | Fee (PROS) | Sender Δ | Quota Δ |', '|---|---|---|---|---|---|---|---|---|'];
+  for (const a of list) L.push(`| [\`${a.tx.slice(0, 10)}…\`](${EXPLORER}/tx/${a.tx}) | ${a.block} | ${a.type} | ${a.status} | ${a.outcome} | **${a.feeBearer}** | ${g(a.feeWei)} | ${g(a.senderBalance.deltaWei)} | ${a.quota ? g(a.quota.deltaWei) : '—'} |`);
+  return L.join('\n');
+}
+
+function verifyMarkdown(rs: ClaimResult[], file: string, block: number): string {
+  const ok = rs.filter(r => r.ok).length;
+  const L = [`### Lanes verify: ${ok}/${rs.length} claims hold`, '', `Claims: \`${file}\` · re-derived from chain state at block ${block} · Pharos Atlantic (688689)`, '',
+    '| | Claim | Tx | Checks |', '|---|---|---|---|'];
+  for (const r of rs) L.push(`| ${r.ok ? '✅' : '❌'} | ${r.claim} | [\`${r.tx.slice(0, 10)}…\`](${EXPLORER}/tx/${r.tx}) | ${r.error ? `error: ${r.error}` : r.checks.map(c => `${c.ok ? '✓' : '✗'} ${c.what}${c.ok ? '' : ` (expected ${c.expected}, got ${c.actual})`}`).join('<br>')} |`);
+  return L.join('\n');
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -180,10 +221,40 @@ async function main() {
     },
   });
   const cmd = positionals[0];
-  if (values.help || (cmd !== 'check' && cmd !== 'preflight')) { console.log(HELP); process.exit(values.help ? 0 : 1); }
+  if (values.help || !['check', 'preflight', 'attribute', 'verify'].includes(cmd)) { console.log(HELP); process.exit(values.help ? 0 : 1); }
 
   const env = loadEnv(values.env!);
   const p = new LanesProvider(values.rpc ?? process.env.PHAROS_RPC_URL ?? DEFAULTS.rpc);
+
+  if (cmd === 'attribute') {
+    const hashes = positionals.slice(1).join(',').split(',').map(s => s.trim()).filter(Boolean);
+    if (!hashes.length) throw new Error('usage: pharos-lanes attribute <txhash>[,<txhash>…]');
+    const list: Attribution[] = [];
+    for (const h of hashes) list.push(await attribute(p, h));
+    if (values.json) console.log(JSON.stringify(list, null, 2));
+    else if (values.md) console.log(attributionMarkdown(list));
+    else { list.forEach(printAttribution); console.log(); }
+    process.exit(list.some(a => a.feeBearer === 'UNRESOLVED') ? 5 : 0);
+  }
+
+  if (cmd === 'verify') {
+    const file = positionals[1] ?? 'evidence/claims.json';
+    if (!fs.existsSync(file)) throw new Error(`claims file ${file} not found`);
+    const claims: Claim[] = JSON.parse(fs.readFileSync(file, 'utf8')).claims;
+    const quiet = values.json || values.md;
+    const rs = await verifyClaims(p, claims, c => { if (!quiet) console.error(`  verifying ${c.id}…`); });
+    if (values.json) console.log(JSON.stringify(rs, null, 2));
+    else if (values.md) console.log(verifyMarkdown(rs, file, await p.getBlockNumber()));
+    else {
+      for (const r of rs) {
+        console.log(`\n${r.ok ? '✅' : '❌'} ${r.id} — ${r.claim}\n   ${EXPLORER}/tx/${r.tx}`);
+        if (r.error) console.log(`   error: ${r.error}`);
+        for (const c of r.checks) console.log(`   ${c.ok ? '✓' : '✗'} ${c.what}: ${c.actual}${c.ok ? '' : ` (expected ${c.expected})`}`);
+      }
+      console.log(`\n${rs.every(r => r.ok) ? '✅' : '❌'} ${rs.filter(r => r.ok).length}/${rs.length} claims hold against the chain.\n`);
+    }
+    process.exit(rs.every(r => r.ok) ? 0 : 6);
+  }
 
   if (cmd === 'preflight') {
     if (!values.sender) throw new Error('--sender is required');

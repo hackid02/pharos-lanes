@@ -23,7 +23,7 @@ export class LanesProvider extends JsonRpcProvider {
       } catch (e) {
         if (attempt >= this.retries || !isTransient(e)) throw e;
         const wait = 500 * 2 ** attempt + Math.floor(Math.random() * 250);
-        if (process.env.LANES_DEBUG) console.error(`  retry ${attempt + 1}/${this.retries} ${method} in ${wait}ms`);
+        if (typeof process !== 'undefined' && process.env?.LANES_DEBUG) console.error(`  retry ${attempt + 1}/${this.retries} ${method} in ${wait}ms`);
         await new Promise(r => setTimeout(r, wait));
       }
     }

@@ -19,7 +19,7 @@ function fakeProvider(o = {}) {
   const s = {
     nonce: 2, balance: parseEther('0.02'), code: '0x6080', gasPrice: parseUnits('10', 'gwei'), baseFee: parseUnits('1', 'gwei'),
     locked: parseEther('410'), cap: parseUnits('20', 'gwei'), exit: 0n, regPaused: false,
-    estimate: 76192n, willPay: true, decision: 0, budget: parseEther('0.02'), targetRevert: null, ...o,
+    estimate: 76192n, willPay: true, decision: 0, budget: parseEther('0.02'), targetRevert: null, nodeSim: undefined, ...o,
   };
   const word = v => abi.encode(['uint256'], [v]);
   return {
@@ -29,8 +29,17 @@ function fakeProvider(o = {}) {
     async getBalance() { return s.balance; },
     async getCode() { return s.code; },
     async getLogs() { return []; },
-    async send(method) {
+    async send(method, params) {
       if (method === 'eth_chainId') return '0xa8231';
+      if (method === 'eth_call' && params?.[0]?.payer) { // node-native sponsored simulation
+        const fail = (msg, data) => { const e = new Error(msg); if (data) e.data = data; throw e; };
+        if (s.nodeSim === 'ok') return '0x';
+        if (typeof s.nodeSim === 'string') fail(s.nodeSim);
+        if (BigInt(params[0].maxFeePerGas) > s.cap) fail('errcode: 165, errmsg: TX_SPONSOR_GASPRICE_TOO_HIGH');
+        if (!s.willPay) fail('execution reverted');
+        if (s.targetRevert) fail('execution reverted', s.targetRevert);
+        return '0x';
+      }
       if (method === 'eth_gasPrice') return toBeHex(s.gasPrice);
       if (method === 'eth_estimateGas') { if (s.estimate === null) throw new Error('estimate failed'); return toBeHex(s.estimate); }
       if (method === 'eth_createAccessList') return { accessList: [{ address: SPONSOR, storageKeys: [toBeHex(1, 32)] }] };
@@ -95,19 +104,44 @@ test('gasLimit below estimate → BLOCK (out of gas still burns quota)', async (
   assert.equal(r.verdict, 'BLOCK');
 });
 
-test('maxFeePerGas above payer cap → BLOCK (code 160)', async () => {
+test('maxFeePerGas above payer cap → BLOCK (errcode 165, as Atlantic returns it)', async () => {
   const r = await run({}, { maxFeePerGas: parseUnits('25', 'gwei') });
   assert.equal(check(r, 'gas-price-cap').status, 'fail');
-  assert.match(check(r, 'gas-price-cap').detail, /160/);
+  assert.match(check(r, 'gas-price-cap').detail, /TX_SPONSOR_GASPRICE_TOO_HIGH \(errcode 165/);
+  assert.equal(check(r, 'node-sim').status, 'fail');
+  assert.match(check(r, 'node-sim').detail, /node refuses it: errcode: 165/);
 });
 
-test('payer exit pending → BLOCK (code 161)', async () => {
+test('node simulation agrees on a healthy call → pass', async () => {
+  const r = await run();
+  assert.equal(check(r, 'node-sim').status, 'pass');
+});
+
+test('node simulation fails although every check passed → WARN (outside our model)', async () => {
+  const r = await run({ nodeSim: 'execution reverted: payer-side failure' });
+  assert.equal(check(r, 'node-sim').status, 'warn');
+  assert.equal(r.verdict, 'WARN');
+});
+
+test('node simulation succeeds although willPay said false → WARN (model mismatch)', async () => {
+  const r = await run({ willPay: false, decision: 9, budget: 0n, nodeSim: 'ok' });
+  assert.equal(check(r, 'node-sim').status, 'warn');
+  assert.match(check(r, 'node-sim').detail, /differs from our model/);
+});
+
+test('declined sender → node simulation agrees (info), still BLOCK', async () => {
+  const r = await run({ willPay: false, decision: 9, budget: 0n });
+  assert.equal(check(r, 'node-sim').status, 'info');
+  assert.equal(r.verdict, 'BLOCK');
+});
+
+test('payer exit pending → BLOCK (TX_SPONSOR_WITHDRAW_PENDING)', async () => {
   const r = await run({ exit: parseEther('1') });
   assert.equal(check(r, 'payer-exit').status, 'fail');
   assert.equal(r.verdict, 'BLOCK');
 });
 
-test('locked balance below water level → BLOCK (code 159)', async () => {
+test('locked balance below water level → BLOCK (TX_SPONSOR_BELOW_WATER_LEVEL)', async () => {
   const r = await run({ locked: parseEther('100') });
   assert.equal(check(r, 'water-level').status, 'fail');
 });
