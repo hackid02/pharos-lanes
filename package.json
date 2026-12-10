@@ -18,7 +18,7 @@
     "build": "tsc",
     "dev": "tsx src/cli.ts",
     "probe": "node scripts/decline-probe.cjs",
-    "test": "tsc && node --test test/analyze.test.mjs",
+    "test": "tsc && node --test test/analyze.test.mjs test/preflight.test.mjs",
     "prepublishOnly": "npm test",
     "snapshot": "node scripts/snapshot.cjs",
     "boundaries": "node scripts/boundaries.mjs"

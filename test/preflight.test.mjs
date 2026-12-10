@@ -1,0 +1,135 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Interface, AbiCoder, parseUnits, parseEther, toBeHex } from 'ethers';
+import { preflight, SPONSOR_REGISTRY } from '../dist/index.js';
+
+const SENDER = '0x53F494772e05f3E967ca8d739f6395D76cD43B3A';
+const SPONSOR = '0xfa219F1493D5ee63cEbC266327E40F0A299D431B';
+const TARGET = '0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983';
+const RUN1 = '0xa444f5e9' + '0'.repeat(63) + '1';
+const abi = AbiCoder.defaultAbiCoder();
+const reg = new Interface([
+  'function lockedBalanceOf(address) view returns (uint256)', 'function maxGasPriceOf(address) view returns (uint256)',
+  'function withdrawalOf(address) view returns (uint256,uint256)', 'function paused() view returns (bool)',
+]);
+const sel = f => reg.getFunction(f).selector;
+
+/** Minimal fake of the provider surface preflight() uses. */
+function fakeProvider(o = {}) {
+  const s = {
+    nonce: 2, balance: parseEther('0.02'), code: '0x6080', gasPrice: parseUnits('10', 'gwei'), baseFee: parseUnits('1', 'gwei'),
+    locked: parseEther('410'), cap: parseUnits('20', 'gwei'), exit: 0n, regPaused: false,
+    estimate: 76192n, willPay: true, decision: 0, budget: parseEther('0.02'), targetRevert: null, ...o,
+  };
+  const word = v => abi.encode(['uint256'], [v]);
+  return {
+    async getBlock() { return { number: 100, baseFeePerGas: s.baseFee }; },
+    async getBlockNumber() { return 100; },
+    async getTransactionCount() { return s.nonce; },
+    async getBalance() { return s.balance; },
+    async getCode() { return s.code; },
+    async getLogs() { return []; },
+    async send(method) {
+      if (method === 'eth_chainId') return '0xa8231';
+      if (method === 'eth_gasPrice') return toBeHex(s.gasPrice);
+      if (method === 'eth_estimateGas') { if (s.estimate === null) throw new Error('estimate failed'); return toBeHex(s.estimate); }
+      if (method === 'eth_createAccessList') return { accessList: [{ address: SPONSOR, storageKeys: [toBeHex(1, 32)] }] };
+      throw new Error('unexpected ' + method);
+    },
+    async call({ to, data }) {
+      const f = data.slice(0, 10);
+      if (to.toLowerCase() === SPONSOR_REGISTRY.toLowerCase()) {
+        if (f === sel('lockedBalanceOf')) return word(s.locked);
+        if (f === sel('maxGasPriceOf')) return word(s.cap);
+        if (f === sel('withdrawalOf')) return abi.encode(['uint256', 'uint256'], [s.exit, 0n]);
+        if (f === sel('paused')) return abi.encode(['bool'], [s.regPaused]);
+      }
+      if (to.toLowerCase() === SPONSOR.toLowerCase()) {
+        if (f === '0x1e0cf379') return abi.encode(['bool'], [s.willPay]);
+        if (data.length > 200) return abi.encode(['uint8', 'uint256', 'uint256'], [s.decision, 0n, s.budget]); // checkPayment
+        return word(s.budget); // remainingBudgetWei
+      }
+      if (to.toLowerCase() === TARGET.toLowerCase()) {
+        if (s.targetRevert) { const e = new Error('execution reverted'); e.data = s.targetRevert; throw e; }
+        return '0x';
+      }
+      throw new Error('unexpected call to ' + to);
+    },
+  };
+}
+
+const run = (o, input = {}) => preflight(fakeProvider(o), { sender: SENDER, sponsor: SPONSOR, target: TARGET, data: RUN1, history: 0, ...input });
+const check = (r, id) => r.checks.find(c => c.id === id);
+
+test('healthy sponsored call → GO with recommended gas (estimate × 1.2)', async () => {
+  const r = await run();
+  assert.equal(r.verdict, 'GO', JSON.stringify(r.checks.filter(c => c.status !== 'pass' && c.status !== 'info')));
+  assert.equal(r.plan.recommendedGasLimit, '91431');
+  assert.equal(r.plan.gasLimit, '91431');
+});
+
+test('approved call whose target reverts → BLOCK, explains the quota burn', async () => {
+  const r = await run({ targetRevert: '0xaf458c07' });
+  assert.equal(r.verdict, 'BLOCK');
+  assert.equal(check(r, 'target-sim').status, 'fail');
+  assert.match(check(r, 'target-sim').detail, /ZeroInput\(\).*WOULD approve.*burns/);
+});
+
+test('sponsor declines → BLOCK and warns the sender pays gas', async () => {
+  const r = await run({ willPay: false, decision: 9, budget: 0n });
+  assert.equal(r.verdict, 'BLOCK');
+  assert.match(check(r, 'sponsor-decision').detail, /InsufficientBudget.*SENDER pays/);
+  assert.equal(check(r, 'quota').status, 'fail');
+});
+
+test('gasLimit far above estimate → WARN with wasted quota', async () => {
+  const r = await run({}, { gasLimit: 300000n });
+  assert.equal(r.verdict, 'WARN');
+  assert.match(check(r, 'gas-sizing').detail, /over-reserves/);
+  assert.match(check(r, 'gas-sizing').fix, /91431/);
+});
+
+test('gasLimit below estimate → BLOCK (out of gas still burns quota)', async () => {
+  const r = await run({}, { gasLimit: 50000n });
+  assert.equal(check(r, 'gas-sizing').status, 'fail');
+  assert.equal(r.verdict, 'BLOCK');
+});
+
+test('maxFeePerGas above payer cap → BLOCK (code 160)', async () => {
+  const r = await run({}, { maxFeePerGas: parseUnits('25', 'gwei') });
+  assert.equal(check(r, 'gas-price-cap').status, 'fail');
+  assert.match(check(r, 'gas-price-cap').detail, /160/);
+});
+
+test('payer exit pending → BLOCK (code 161)', async () => {
+  const r = await run({ exit: parseEther('1') });
+  assert.equal(check(r, 'payer-exit').status, 'fail');
+  assert.equal(r.verdict, 'BLOCK');
+});
+
+test('locked balance below water level → BLOCK (code 159)', async () => {
+  const r = await run({ locked: parseEther('100') });
+  assert.equal(check(r, 'water-level').status, 'fail');
+});
+
+test('sender not activated → BLOCK', async () => {
+  const r = await run({ nonce: 0, balance: 0n });
+  assert.equal(check(r, 'sender-activated').status, 'fail');
+  assert.equal(r.verdict, 'BLOCK');
+});
+
+test('unfunded payer (no cap) → BLOCK', async () => {
+  const r = await run({ cap: 0n, locked: 0n });
+  assert.equal(check(r, 'gas-price-cap').status, 'fail');
+});
+
+test('maxFeePerGas below base fee → BLOCK', async () => {
+  const r = await run({}, { maxFeePerGas: parseUnits('0.5', 'gwei') });
+  assert.equal(check(r, 'fee-floor').status, 'fail');
+});
+
+test('low quota headroom (< 3 calls) → WARN', async () => {
+  const r = await run({ budget: 2n * 91431n * parseUnits('10', 'gwei') });
+  assert.equal(check(r, 'quota').status, 'warn');
+  assert.equal(r.verdict, 'WARN');
+});
