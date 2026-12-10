@@ -1,7 +1,8 @@
 # Submission Proof — pharos-lanes (Track 2: preflight tool)
 
-> **Status: DRAFT.** Sections marked **PENDING** need ChallengeSponsor budgets for cohort_111
-> (not granted as of block 34329424, 2026-12-10 15:18 UTC). Everything else is final and reproducible.
+> **Status: FINAL.** cohort_111 budgets granted (A 0.02 / B 0.01 / C 0 PROS); all boundary txs
+> confirmed on-chain 2026-12-10 17:33–17:35 UTC. Every Lanes prediction was generated **before** any
+> tx was sent and matched the receipt ([evidence/boundary-verification.md](evidence/boundary-verification.md)).
 
 - **Team**: cohort_111 · GitHub [hackid02](https://github.com/hackid02)
 - **Track**: 2 — Preflight tool / SDK
@@ -30,13 +31,30 @@ and caught a deliberately "hot-slot" sponsor on-chain.
 | Snapshot | Block | A budget | B budget | C budget | File |
 |---|---|---|---|---|---|
 | Pre-grant | 34329424 | 0 | 0 | 0 | [evidence/snapshot-pre-grant.json](evidence/snapshot-pre-grant.json) |
-| Initial (before boundary txs) | **PENDING** | | | | `evidence/snapshot-initial.json` |
-| After boundary txs | **PENDING** | | | | `evidence/snapshot-final.json` |
+| Initial (before boundary txs) | 34338382 | 0.02 | 0.01 | 0 | [evidence/snapshot-initial.json](evidence/snapshot-initial.json) |
+| After boundary txs | 34338666 | 0.0185 | 0.00946523 | 0 | [evidence/snapshot-final.json](evidence/snapshot-final.json) |
+
+Initial balances / nonces: A 0.01991126 PROS / 2 · B 0.019979 / 1 · C 0.019787973 / 3.
+Final: A 0.019852992 / 5 · B 0.019979 / 2 · C 0.019758853 / 4. B's balance never moved.
+
+## Confirmed boundary transactions
+
+All on ChallengeSponsor `0xfa219F1493D5ee63cEbC266327E40F0A299D431B`, effective gas price 1 gwei,
+maxFeePerGas 10 gwei. Per-tx N-1 → N readings: [evidence/tx-deltas.json](evidence/tx-deltas.json)
+(`node scripts/tx-deltas.cjs <hash…>`, read-only).
+
+| # | Step | Tx | Block | Type | Status | gasLimit | gasUsed | Fee (PROS) | Fee bearer | Sender budget Δ |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | C spoof (C has 0 quota) | [`0xb82510ae…`](https://atlantic.pharosscan.xyz/tx/0xb82510ae5c6e4a8b609fb119d13e499004ddb166cdd673b95ad0412bca4ad33c) | 34338531 | 0x53 | 0 (declined) | 150000 | 29120 | 0.00002912 | **C** (Δbal −0.00002912) | 0 |
+| 2 | A tamper (gasLimit 300001 > cap) | [`0x72858538…`](https://atlantic.pharosscan.xyz/tx/0x7285853890d6a5fe00f6686747d679bfe61a8527c98238459cf4ea5ef3957891) | 34338546 | 0x53 | 0 (declined) | 300001 | 28318 | 0.000028318 | **A** (Δbal −0.000028318) | 0 |
+| 3 | B clean control `run(1)` | [`0x6ddfe86f…`](https://atlantic.pharosscan.xyz/tx/0x6ddfe86fa1a07c03c9615e0b7971e9c108f1c7d206aea39a3cb6da7a69b6d7d8) | 34338563 | 0x53 | 1 | 53477 | 34266 | 0.000034266 | **Payer** (B Δbal 0) | −0.00053477 |
+| 4 | A approved `run(0)`, target reverts | [`0x83685dae…`](https://atlantic.pharosscan.xyz/tx/0x83685dae613c58f0046c4ff926331729b37f764c7ab2f55d25e6a98a4ace808d) | 34338605 | 0x53 | 0 (target revert) | 150000 | 34233 | 0.000034233 | **Payer** (A Δbal 0) | −0.0015 |
+| 5 | A direct self-paid `willPay` (control) | [`0x08ef0c00…`](https://atlantic.pharosscan.xyz/tx/0x08ef0c0025abd1c3b49e422c37407298ae0d2507b0fe75cee2bb343a31cb9d31) | 34338621 | 0x2 | 1 | 120000 | 29950 | 0.00002995 | **A** (Δbal −0.00002995) | 0 |
 
 Each snapshot records balance, nonce, and `ChallengeSponsor.remainingBudgetWei` for A/B/C at one
 stated block height (`node scripts/snapshot.cjs <label>`).
 
-## Boundary 1 — Per-sender quota isolation & fee attribution (Category B, on-chain) — **PENDING**
+## Boundary 1 — Per-sender quota isolation & fee attribution (Category B, on-chain) ✅
 
 **Claim.** ChallengeSponsor's `willPay` writes only the sender's own `remainingBudgetWei` slot. A
 sponsored `run(1)` from A reduces A's budget by exactly the reservation, leaves B's budget unchanged,
@@ -47,18 +65,34 @@ A and B share only slot `0x…01` of ChallengeSponsor (read-only); A's budget sl
 `0x9bb928ce…67b0` and B's budget slot `0x7149272b…b2f0` are per-sender → parallel-safe.
 See [evidence/lanes-challenge-sponsor.md](evidence/lanes-challenge-sponsor.md).
 
-**On-chain verification** (to fill): tx hash · block N · `remainingBudgetWei(A)` and `(B)` at N-1 and N ·
-A's balance at N-1 and N · `QuotaReserved` log · `gasUsed × effectiveGasPrice`.
+**On-chain verification.** Two independent sponsored txs, each from a different sender. In each, only the
+sender's own budget and slot moved, and the payer covered the fee.
+
+*A, tx 4 [`0x83685dae…`](https://atlantic.pharosscan.xyz/tx/0x83685dae613c58f0046c4ff926331729b37f764c7ab2f55d25e6a98a4ace808d), block N = 34338605:*
 
 | Reading | Block N-1 | Block N | Δ |
 |---|---|---|---|
-| `remainingBudgetWei(A)` | | | = −reserve (`gasLimit × maxFeePerGas`) |
-| `remainingBudgetWei(B)` | | | 0 |
-| A balance | | | 0 (sponsor paid) |
-| Storage slot A `0x9bb928ce…` | | | written |
-| Storage slot B `0x7149272b…` | | | unchanged |
+| `remainingBudgetWei(A)` | 20000000000000000 | 18500000000000000 | −1500000000000000 = 150000 × 10 gwei (reservation) |
+| `remainingBudgetWei(B)` | 9465230000000000 | 9465230000000000 | 0 |
+| `remainingBudgetWei(C)` | 0 | 0 | 0 |
+| A balance | 19882942000000000 | 19882942000000000 | 0 (payer paid 34233 × 1 gwei) |
+| Storage slot A `0x9bb928ce…67b0` | | | written |
+| Storage slot B `0x7149272b…b2f0` | | | unchanged |
 
-## Boundary 2 — Approved call whose target reverts still burns quota (Category B) — preflight ✅, on-chain **PENDING**
+*B, tx 3 [`0x6ddfe86f…`](https://atlantic.pharosscan.xyz/tx/0x6ddfe86fa1a07c03c9615e0b7971e9c108f1c7d206aea39a3cb6da7a69b6d7d8), block N = 34338563:*
+
+| Reading | Block N-1 | Block N | Δ |
+|---|---|---|---|
+| `remainingBudgetWei(B)` | 10000000000000000 | 9465230000000000 | −534770000000000 = 53477 × 10 gwei |
+| `remainingBudgetWei(A)` | 20000000000000000 | 20000000000000000 | 0 |
+| B balance | 19979000000000000 | 19979000000000000 | 0 (payer paid 34266 × 1 gwei) |
+| Storage slot B `0x7149272b…b2f0` | | | written |
+| Storage slot A `0x9bb928ce…67b0` | | | unchanged |
+
+Both txs emitted `QuotaReserved` for their own sender only. Lanes predicted the footprint (only the
+per-sender slot written), and the N-1 → N storage diff confirmed it.
+
+## Boundary 2 — Approved call whose target reverts still burns quota (Category B) — preflight ✅, on-chain ✅
 
 **Claim.** `willPay` runs before the target. If it approves and `run(0)` then reverts, the quota
 reservation and the payer's `gasUsed` are still spent. Lanes predicts this and blocks it before signing.
@@ -76,11 +110,16 @@ reservation and the payer's `gasUsed` are still spent. Lanes predicts this and b
 
 Reproduce: `npx pharos-lanes preflight --sender A --env .env --sponsor 0x0873E89858D3B08da1B7Bd63a8846a12FfdB1356 --data 0xa444f5e9` + 32 zero bytes.
 
-**On-chain** (to fill, kit kata 02 against ChallengeSponsor): A's approved `run(0)` → status 0,
-`QuotaReserved` present, `remainingBudgetWei(A)` reduced by the reservation, A's balance unchanged.
-Run Lanes preflight on the same inputs first and record that it predicted BLOCK.
+**On-chain** (kit kata 02 against ChallengeSponsor). Lanes preflight ran on the exact tx inputs at
+17:32:13 UTC, before broadcast, and predicted **BLOCK: approved-then-reverts**
+([evidence/boundary-predictions.json](evidence/boundary-predictions.json)). Tx 4 [`0x83685dae…`](https://atlantic.pharosscan.xyz/tx/0x83685dae613c58f0046c4ff926331729b37f764c7ab2f55d25e6a98a4ace808d), block 34338605:
+status 0, `QuotaReserved` present, `remainingBudgetWei(A)` 0.02 → 0.0185 (−0.0015 reserved, not
+refunded although only 0.000034233 of gas was used), A's balance Δ 0, payer charged 0.000034233.
+Control: tx 5 (a direct, self-paid type-2 `willPay` from A) was charged to A and left A's budget
+untouched. Kit verdict: `revertChargedToPayer`, `quotaSpentOnRevert`, `directChargedToSender`,
+`directBudgetUntouched`, `bBudgetIndependentOfA` all true.
 
-## Boundary 3 — Unauthorized sender is declined (Category A) — preflight ✅, on-chain **PENDING**
+## Boundary 3 — Unauthorized sender is declined (Category A) — preflight ✅, on-chain ✅
 
 **Claim.** Zero-quota C cannot obtain sponsorship, including by naming A in `payerData`; the
 decline writes nothing and does not touch A's or B's counters.
@@ -100,12 +139,20 @@ Reproduce: `npx pharos-lanes preflight --sender C --env .env` → **BLOCK**: "wi
 checkPayment: InsufficientBudget … A declined 0x53 tx is still included and the SENDER pays its gas"
 ([evidence/preflight-c-declined.md](evidence/preflight-c-declined.md)).
 
-**On-chain** (to fill): C's spoof attempt via kata 01 → included, declined (no `QuotaReserved`
-log, budgets unchanged), with the fee bearer stated from C's balance delta.
+**On-chain** (kit kata 01). Lanes predicted **BLOCK: declined (InsufficientBudget)** before broadcast.
+Tx 1 [`0xb82510ae…`](https://atlantic.pharosscan.xyz/tx/0xb82510ae5c6e4a8b609fb119d13e499004ddb166cdd673b95ad0412bca4ad33c), block 34338531: included with status 0 and no `QuotaReserved` log. Budgets A/B/C
+unchanged (0.02 / 0.01 / 0). C's balance went 0.019787973 → 0.019758853 (−0.00002912 = 29120 × 1 gwei),
+so **the sender paid**, and no sponsor slots were written.
+Same category: tx 2 (A sends a tampered gasLimit of 300001) was declined with `GasLimitTooHigh`. A paid
+0.000028318 and A's budget stayed at 0.02, so even a quota holder cannot bypass the gas cap. Lanes
+predicted BLOCK for this too.
 
-## Account B clean control — **PENDING**
+## Account B clean control ✅
 
-One sponsored `run(1)` from B: status 1, B's balance delta 0, `QuotaReserved` for B.
+B sent exactly one tx: tx 3 [`0x6ddfe86f…`](https://atlantic.pharosscan.xyz/tx/0x6ddfe86fa1a07c03c9615e0b7971e9c108f1c7d206aea39a3cb6da7a69b6d7d8), a sponsored `run(1)` with status 1. B's balance delta was 0,
+`QuotaReserved(B, nonce 1, 534770000000000, remaining 9465230000000000)` was emitted, and the payer
+bore 0.000034266. Lanes preflight said **GO** beforehand. Kata 02 reused this receipt rather than
+sending a second B tx.
 
 ## Additional on-chain evidence — serialization caught (done)
 
@@ -136,7 +183,9 @@ For every boundary transaction we report, independently of shared vault balance 
    (approved) vs. its absence with unchanged budget (declined), cross-checked with `checkPayment`.
 5. **Which storage was written**: Lanes' N-1 → N slot diff, showing only the sender's own slot moved.
 
-*(Numbers filled in per tx once Boundary 1, Boundary 2 and the B control are on-chain.)*
+Applied per tx in the table above. Reservation always equals `gasLimit × maxFeePerGas` (10 gwei), while
+the fee charged is `gasUsed × 1 gwei`. The gap is quota consumed but not spent. For A's tx 4 that is
+0.0015 reserved versus 0.000034233 paid, which is why Lanes' preflight warns on gasLimit and maxFee bloat.
 
 ## Reproduction
 

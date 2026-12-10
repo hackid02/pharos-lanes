@@ -1,0 +1,141 @@
+{
+  "generatedAt": "2026-12-10T17:32:13.996Z",
+  "kit": "..\\pharos-ref\\starter-kit",
+  "steps": [
+    {
+      "kata": "01",
+      "step": "cSpoofAttempt",
+      "label": "c-spoof-payerdata",
+      "sender": "0x03582AC4EFc6603D419700d297664E9a7B440d13",
+      "nonce": "3",
+      "inputs": {
+        "to": "0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983",
+        "data": "0xa444f5e90000000000000000000000000000000000000000000000000000000000000001",
+        "valueWei": "0",
+        "payerData": "0x00000000000000000000000053f494772e05f3e967ca8d739f6395d76cd43b3a0000000000000000000000000000000000000000000000000000000000000001",
+        "gasLimit": "150000",
+        "maxFeePerGas": "10000000000"
+      },
+      "kitPolicyPreview": "InsufficientBudget",
+      "lanes": {
+        "verdict": "BLOCK",
+        "sponsorApproves": false,
+        "targetReverts": false,
+        "predictedOutcome": "declined",
+        "decisionDetail": "willPay → false — checkPayment: InsufficientBudget, remaining 0.0 PROS. A declined 0x53 tx is still included and the SENDER pays its gas.",
+        "targetDetail": "eth_call succeeds",
+        "reservePros": "0.0015"
+      },
+      "expected": "declined",
+      "atBlock": 34338425
+    },
+    {
+      "kata": "01",
+      "step": "aTamperAttempt",
+      "label": "a-tamper",
+      "sender": "0x53F494772e05f3E967ca8d739f6395D76cD43B3A",
+      "nonce": "2",
+      "inputs": {
+        "to": "0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983",
+        "data": "0xa444f5e90000000000000000000000000000000000000000000000000000000000000001",
+        "valueWei": "0",
+        "payerData": "0x",
+        "gasLimit": "300001",
+        "maxFeePerGas": "10000000000"
+      },
+      "kitPolicyPreview": "GasLimitTooHigh",
+      "lanes": {
+        "verdict": "BLOCK",
+        "sponsorApproves": false,
+        "targetReverts": false,
+        "predictedOutcome": "declined",
+        "decisionDetail": "willPay → false — checkPayment: GasLimitTooHigh, remaining 0.02 PROS. A declined 0x53 tx is still included and the SENDER pays its gas.",
+        "targetDetail": "eth_call succeeds",
+        "reservePros": "0.00300001"
+      },
+      "expected": "declined",
+      "atBlock": 34338438
+    },
+    {
+      "kata": "01",
+      "step": "bControlAttempt",
+      "label": "b-control",
+      "sender": "0x2B5fEfBbF8CE839b615252FDfC51A2644ed23eC4",
+      "nonce": "1",
+      "inputs": {
+        "to": "0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983",
+        "data": "0xa444f5e90000000000000000000000000000000000000000000000000000000000000001",
+        "valueWei": "0",
+        "payerData": "0x",
+        "gasLimit": "53477",
+        "maxFeePerGas": "10000000000"
+      },
+      "kitPolicyPreview": "Approved",
+      "lanes": {
+        "verdict": "GO",
+        "sponsorApproves": true,
+        "targetReverts": false,
+        "predictedOutcome": "approved",
+        "decisionDetail": "willPay → true — checkPayment: Approved, remaining 0.01 PROS",
+        "targetDetail": "eth_call succeeds",
+        "reservePros": "0.00053477"
+      },
+      "expected": "approved",
+      "atBlock": 34338452
+    },
+    {
+      "kata": "02",
+      "step": "aRevertStep",
+      "label": "a-approved-then-reverts",
+      "sender": "0x53F494772e05f3E967ca8d739f6395D76cD43B3A",
+      "nonce": "2",
+      "inputs": {
+        "to": "0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983",
+        "data": "0xa444f5e90000000000000000000000000000000000000000000000000000000000000000",
+        "valueWei": "0",
+        "payerData": "0x",
+        "gasLimit": "150000",
+        "maxFeePerGas": "10000000000"
+      },
+      "kitPolicyPreview": "Approved",
+      "lanes": {
+        "verdict": "BLOCK",
+        "sponsorApproves": true,
+        "targetReverts": true,
+        "predictedOutcome": "approved-then-reverts",
+        "decisionDetail": "willPay → true — checkPayment: Approved, remaining 0.02 PROS",
+        "targetDetail": "reverts: ZeroInput() 0xaf458c07 — the sponsor WOULD approve, so this burns 0.0015 PROS of quota and the payer pays gasUsed for nothing",
+        "reservePros": "0.0015"
+      },
+      "expected": "approved-then-reverts",
+      "atBlock": 34338491
+    },
+    {
+      "kata": "02",
+      "step": "bControlStep",
+      "label": "b-control",
+      "sender": "0x2B5fEfBbF8CE839b615252FDfC51A2644ed23eC4",
+      "nonce": "1",
+      "inputs": {
+        "to": "0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983",
+        "data": "0xa444f5e90000000000000000000000000000000000000000000000000000000000000001",
+        "valueWei": "0",
+        "payerData": "0x",
+        "gasLimit": "53477",
+        "maxFeePerGas": "10000000000"
+      },
+      "kitPolicyPreview": "Approved",
+      "lanes": {
+        "verdict": "GO",
+        "sponsorApproves": true,
+        "targetReverts": false,
+        "predictedOutcome": "approved",
+        "decisionDetail": "willPay → true — checkPayment: Approved, remaining 0.01 PROS",
+        "targetDetail": "eth_call succeeds",
+        "reservePros": "0.00053477"
+      },
+      "expected": "approved",
+      "atBlock": 34338494
+    }
+  ]
+}
