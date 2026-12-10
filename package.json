@@ -19,7 +19,8 @@
     "dev": "tsx src/cli.ts",
     "probe": "node scripts/decline-probe.cjs",
     "test": "tsc && node --test test/analyze.test.mjs",
-    "prepublishOnly": "npm test"
+    "prepublishOnly": "npm test",
+    "snapshot": "node scripts/snapshot.cjs"
   },
   "keywords": [
     "pharos",

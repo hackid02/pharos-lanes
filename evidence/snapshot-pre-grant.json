@@ -1,0 +1,34 @@
+{
+  "label": "pre-grant",
+  "chainId": 688689,
+  "block": 34329424,
+  "blockTimestamp": "2026-12-10T15:18:38.000Z",
+  "challengeSponsor": "0xfa219F1493D5ee63cEbC266327E40F0A299D431B",
+  "sponsorRegistry": "0x6971878D08a820dCd2ac83a879752788aDE4F6C5",
+  "accounts": {
+    "A": {
+      "address": "0x53F494772e05f3E967ca8d739f6395D76cD43B3A",
+      "balanceWei": "19911260000000000",
+      "balancePros": "0.01991126",
+      "nonce": 2,
+      "challengeBudgetWei": "0",
+      "challengeBudgetPros": "0.0"
+    },
+    "B": {
+      "address": "0x2B5fEfBbF8CE839b615252FDfC51A2644ed23eC4",
+      "balanceWei": "19979000000000000",
+      "balancePros": "0.019979",
+      "nonce": 1,
+      "challengeBudgetWei": "0",
+      "challengeBudgetPros": "0.0"
+    },
+    "C": {
+      "address": "0x03582AC4EFc6603D419700d297664E9a7B440d13",
+      "balanceWei": "19787973000000000",
+      "balancePros": "0.019787973",
+      "nonce": 3,
+      "challengeBudgetWei": "0",
+      "challengeBudgetPros": "0.0"
+    }
+  }
+}
