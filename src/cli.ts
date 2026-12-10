@@ -1,3 +1,136 @@
 #!/usr/bin/env node
-// pharos-lanes CLI — placeholder; commands land in the next step.
-console.log('pharos-lanes v0.1.0 — parallel-safety diagnostics for Pharos sponsored txs');
+import fs from 'node:fs';
+import { parseArgs } from 'node:util';
+import { JsonRpcProvider, Wallet, getAddress, parseUnits } from 'ethers';
+import { footprint } from './footprint.js';
+import { recentSponsoredTxs, writeEvidence, WriteEvidence } from './history.js';
+import { analyze, Report } from './analyze.js';
+
+const DEFAULTS = {
+  rpc: 'https://atlantic.dplabs-internal.com',
+  sponsor: '0xfa219F1493D5ee63cEbC266327E40F0A299D431B', // ChallengeSponsor
+  target: '0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983', // ReferenceApp
+  data: '0xa444f5e90000000000000000000000000000000000000000000000000000000000000001', // run(1)
+};
+
+const HELP = `pharos-lanes — parallel-safety diagnostics for Pharos sponsored transactions
+
+Usage:
+  pharos-lanes check [options]
+
+Options:
+  --senders <list>    Comma-separated addresses, or A,B,C to load PRIVATE_KEY_A.. from --env
+  --env <file>        Env file holding PRIVATE_KEY_* (default: .env). Keys are only used to derive addresses.
+  --sponsor <addr>    Sponsor (payer) contract       (default: ChallengeSponsor)
+  --target <addr>     Target contract of the call    (default: ReferenceApp)
+  --data <hex>        Calldata for the target        (default: run(1))
+  --gas <n>           gasLimit for the sponsored tx  (default: 150000)
+  --max-fee <gwei>    maxFeePerGas in gwei           (default: 1)
+  --tx <hashes>       Comma-separated sponsored tx hashes to use as write evidence
+  --history <n>       Also auto-find up to n recent sponsored txs from the sponsor's logs (default: 3, 0 = off)
+  --rpc <url>         RPC URL (default: Atlantic public RPC, or $PHAROS_RPC_URL)
+  --json              Print the full report as JSON
+
+Nothing is ever sent: every check is eth_call / eth_createAccessList / eth_getStorageAt.`;
+
+function loadEnv(file: string): Record<string, string> {
+  if (!fs.existsSync(file)) return {};
+  return Object.fromEntries(fs.readFileSync(file, 'utf8').split(/\r?\n/)
+    .filter(l => /^\s*[A-Z0-9_]+\s*=/.test(l))
+    .map(l => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^["']|["']$/g, '')]; }));
+}
+
+function resolveSenders(list: string, env: Record<string, string>): string[] {
+  return list.split(',').map(s => s.trim()).filter(Boolean).map(s => {
+    if (/^0x[0-9a-fA-F]{40}$/.test(s)) return getAddress(s);
+    const key = env[`PRIVATE_KEY_${s.toUpperCase()}`];
+    if (!key) throw new Error(`No address or PRIVATE_KEY_${s.toUpperCase()} for sender "${s}"`);
+    return new Wallet(key).address;
+  });
+}
+
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const shortSlot = (k: string) => { const [a, s] = k.split(':'); return `${short(a)} ${s.replace(/^0x0{60,}/, '0x…')}`.replace(/(0x[0-9a-f]{6})[0-9a-f]{50,}([0-9a-f]{4})$/, '$1…$2'); };
+
+function printReport(r: Report, labels: Map<string, string>) {
+  const name = (a: string) => labels.get(a) ? `${labels.get(a)} ${short(a)}` : short(a);
+  console.log('\nSenders');
+  for (const f of r.senders) {
+    const d = f.approved === null ? `error: ${f.approveError}` : f.approved ? 'APPROVED' : 'declined';
+    console.log(`  ${name(f.sender).padEnd(20)} willPay → ${d.padEnd(9)} sponsor slots ${f.sponsorSlots.length}, target slots ${f.targetSlots.length}${f.targetError ? ` (target: ${f.targetError})` : ''}`);
+  }
+  console.log('\nSlots');
+  for (const s of r.slots.sort((x, y) => (x.scope === y.scope ? 0 : x.scope === 'shared' ? -1 : 1))) {
+    const who = s.scope === 'shared' ? 'all/many' : s.senders.map(a => labels.get(a) ?? short(a)).join(',');
+    console.log(`  ${shortSlot(s.slot).padEnd(34)} ${s.where.join('+').padEnd(15)} ${s.scope.padEnd(11)} ${s.access.padEnd(11)} ${who}`);
+  }
+  console.log(`\nWrite evidence (${r.evidence.length} real tx${r.evidence.length === 1 ? '' : 's'}, storage diff N-1 → N)`);
+  for (const e of r.evidence) console.log(`  ${e.tx.slice(0, 12)}… block ${e.block}: ${e.written.length} written, ${e.unchanged.length} unchanged`);
+  if (!r.evidence.length) console.log('  none — written/read-only can\'t be proven; pass --tx or --history');
+
+  console.log('\nConflicts');
+  if (!r.conflicts.length) console.log('  none');
+  for (const c of r.conflicts) console.log(`  ${name(c.a)} × ${name(c.b)}: ${c.slots.length} shared slot(s) ${c.proven ? 'WRITTEN (proven)' : 'not proven read-only'}`);
+
+  const msg = {
+    'parallel-safe': '✅ PARALLEL-SAFE — senders touch no shared written slot; their txs can run in separate lanes.',
+    'serialized': '⛔ SERIALIZED — senders share a slot that is written; their txs will run one after another.',
+    'at-risk': '⚠️  AT RISK — senders share slots with no read-only proof; add --tx evidence to confirm.',
+  }[r.verdict];
+  console.log(`\nVerdict: ${msg}\n`);
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      senders: { type: 'string' }, env: { type: 'string', default: '.env' },
+      sponsor: { type: 'string', default: DEFAULTS.sponsor }, target: { type: 'string', default: DEFAULTS.target },
+      data: { type: 'string', default: DEFAULTS.data }, gas: { type: 'string', default: '150000' },
+      'max-fee': { type: 'string', default: '1' }, tx: { type: 'string' }, history: { type: 'string', default: '3' },
+      rpc: { type: 'string' }, json: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.help || positionals[0] !== 'check') { console.log(HELP); process.exit(values.help ? 0 : 1); }
+  if (!values.senders) throw new Error('--senders is required');
+
+  const env = loadEnv(values.env!);
+  const p = new JsonRpcProvider(values.rpc ?? process.env.PHAROS_RPC_URL ?? DEFAULTS.rpc, 688689, { staticNetwork: true });
+  const senders = resolveSenders(values.senders, env);
+  const labels = new Map<string, string>();
+  values.senders.split(',').forEach((s, i) => { if (!s.trim().startsWith('0x')) labels.set(senders[i], s.trim().toUpperCase()); });
+
+  const opts = {
+    sponsor: getAddress(values.sponsor!),
+    calls: [{ to: getAddress(values.target!), value: 0n, data: values.data! }],
+    gasLimit: BigInt(values.gas!),
+    maxFeePerGas: parseUnits(values['max-fee']!, 'gwei'),
+  };
+  const log = (m: string) => { if (!values.json) console.error(m); };
+
+  log(`Sponsor ${opts.sponsor}  target ${opts.calls[0].to}`);
+  const fps = [];
+  for (const s of senders) { log(`  footprint ${short(s)}…`); fps.push(await footprint(p, s, opts)); }
+
+  const hashes = new Set((values.tx ?? '').split(',').map(s => s.trim()).filter(Boolean));
+  const n = Number(values.history);
+  if (n > 0) { log(`  searching sponsor logs for ${n} recent sponsored txs…`); (await recentSponsoredTxs(p, opts.sponsor, 20000, n)).forEach(h => hashes.add(h)); }
+  const evidence: WriteEvidence[] = [];
+  for (const h of hashes) {
+    log(`  diffing storage around ${h.slice(0, 12)}…`);
+    try {
+      const e = await writeEvidence(p, h);
+      if (e) evidence.push(e); else log(`    skipped: not a sponsored tx (no payer)`);
+    } catch (err: any) {
+      const why = err.error?.message || err.info?.error?.message || err.shortMessage || err.message;
+      log(`    skipped: replay at block N-1 failed (${why}) — often the sender wasn't activated yet`);
+    }
+  }
+
+  const report = analyze(fps, evidence);
+  if (values.json) console.log(JSON.stringify(report, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
+  else printReport(report, labels);
+  process.exit(report.verdict === 'serialized' ? 2 : 0);
+}
+
+main().catch(e => { console.error('error:', e.shortMessage || e.message); process.exit(1); });
