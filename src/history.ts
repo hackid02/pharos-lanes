@@ -14,19 +14,29 @@ export interface WriteEvidence {
   unchanged: SlotKey[];
 }
 
-/** Find recent txs that emitted events from the sponsor (e.g. QuotaReserved) — i.e. approved sponsorships. */
+/**
+ * Find recent txs that this sponsor actually paid for: they emitted a sponsor event (e.g. QuotaReserved)
+ * AND are 0x53 txs naming the sponsor as payer. The type check matters: admin calls (budget grants, top-ups)
+ * also emit sponsor events and write many senders' slots at once. Treating the admin as a "peer sender"
+ * would report a false conflict.
+ */
 export async function recentSponsoredTxs(p: JsonRpcProvider, sponsor: string, lookback: number, max: number): Promise<string[]> {
   const head = await p.getBlockNumber();
   const seen = new Set<string>();
+  const kept: string[] = [];
+  const want = sponsor.toLowerCase();
   // Public RPC caps getLogs at 1000 blocks.
-  for (let to = head; to > head - lookback && seen.size < max; to -= 1000) {
+  for (let to = head; to > head - lookback && kept.length < max; to -= 1000) {
     const logs = await p.getLogs({ address: sponsor, fromBlock: Math.max(0, to - 999), toBlock: to });
     for (const l of logs.reverse()) {
+      if (seen.has(l.transactionHash)) continue;
       seen.add(l.transactionHash);
-      if (seen.size >= max) break;
+      const tx = await p.send('eth_getTransactionByHash', [l.transactionHash]);
+      if (tx && Number(tx.type) === 0x53 && tx.payer?.toLowerCase() === want) kept.push(l.transactionHash);
+      if (kept.length >= max) break;
     }
   }
-  return [...seen];
+  return kept;
 }
 
 /**

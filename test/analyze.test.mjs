@@ -41,3 +41,19 @@ test('shared written slot in the target app also serializes', () => {
   assert.equal(r.verdict, 'serialized');
   assert.deepEqual(r.slots.find(s => s.slot === T).where, ['target']);
 });
+
+test('history: admin txs that emit sponsor events (budget grants) are not used as sponsored-tx evidence', async () => {
+  const { recentSponsoredTxs } = await import('../dist/index.js');
+  const SP = '0xfa219F1493D5ee63cEbC266327E40F0A299D431B';
+  const txs = {
+    '0xgrant': { type: '0x2', payer: undefined },              // owner's grantBudget batch
+    '0xsponsored': { type: '0x53', payer: SP.toLowerCase() },  // real sponsored tx
+    '0xother': { type: '0x53', payer: '0x0873e89858d3b08da1b7bd63a8846a12ffdb1356' }, // another payer
+  };
+  const p = {
+    async getBlockNumber() { return 5000; },
+    async getLogs({ toBlock }) { return toBlock === 5000 ? Object.keys(txs).map(transactionHash => ({ transactionHash })) : []; },
+    async send(m, [h]) { assert.equal(m, 'eth_getTransactionByHash'); return txs[h]; },
+  };
+  assert.deepEqual(await recentSponsoredTxs(p, SP, 3000, 5), ['0xsponsored']);
+});

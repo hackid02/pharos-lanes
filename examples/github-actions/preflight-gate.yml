@@ -1,0 +1,29 @@
+# Example: block a deploy / relayer release when a sponsored tx would fail.
+# Copy to .github/workflows/ in your own repo and set the inputs for your sponsor, target and calldata.
+# pharos-lanes exit codes: 0 GO · 3 WARN · 4 BLOCK (preflight) · 2 SERIALIZED (check) · 6 claim mismatch (verify)
+name: Sponsored-tx preflight gate
+on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    env:
+      SENDER: "0x2B5fEfBbF8CE839b615252FDfC51A2644ed23eC4"   # an activated sender with quota (address only, no key)
+      SPONSOR: "0xfa219F1493D5ee63cEbC266327E40F0A299D431B"  # your payer contract
+      TARGET: "0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983"   # your app
+      DATA: "0xa444f5e90000000000000000000000000000000000000000000000000000000000000001"
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Preflight (fails the job on BLOCK)
+        run: |
+          set +e
+          npx -y pharos-lanes@latest preflight --sender $SENDER --sponsor $SPONSOR --target $TARGET --data $DATA --history 0 --md > preflight.md
+          code=$?
+          cat preflight.md >> "$GITHUB_STEP_SUMMARY"
+          if [ $code -eq 4 ]; then echo "::error::pharos-lanes preflight: BLOCK"; exit 1; fi
+          if [ $code -eq 3 ]; then echo "::warning::pharos-lanes preflight: WARN"; fi
+          exit 0
+      - name: Parallel safety (fails the job if the sponsor serializes senders)
+        run: npx -y pharos-lanes@latest check --sponsor $SPONSOR --senders $SENDER,0x53F494772e05f3E967ca8d739f6395D76cD43B3A --history 2

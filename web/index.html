@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lanes Inspector</title>
+<meta name="description" content="Preflight, parallel-safety, fee attribution and proof verification for Pharos sponsored (0x53) transactions — read-only, in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f766e'/%3E%3Cpath d='M7 10h18M7 16h18M7 22h18' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="#">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7"/><path d="M7 10h18M7 16h18M7 22h18"/></svg>
+      <span><b>Lanes</b> Inspector</span>
+    </a>
+    <div class="net" id="net" title="Live connection to the public Atlantic RPC">
+      <span class="dot"></span><span id="net-text">connecting…</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>Know what a sponsored tx will do <em>before</em> you sign it.</h1>
+    <p>Preflight, parallel-safety, fee attribution and proof verification for Pharos <code>0x53</code> transactions.
+      Runs the same code as <a href="https://www.npmjs.com/package/pharos-lanes">the <code>pharos-lanes</code> npm package</a>, in your browser,
+      against the public Atlantic RPC. Read-only: it asks for addresses only, never keys, and sends nothing.</p>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="lanes" aria-selected="true">Parallel safety</button>
+    <button role="tab" data-tab="preflight">Preflight</button>
+    <button role="tab" data-tab="attribute">Who paid?</button>
+    <button role="tab" data-tab="verify">Verify proof</button>
+  </nav>
+
+  <!-- Parallel safety -->
+  <section class="panel" data-panel="lanes">
+    <div class="intro">
+      <h2>Will my users share a lane?</h2>
+      <p>Pharos runs transactions in parallel unless they touch the same storage slot. Every slot a sponsor's
+        <code>willPay</code> writes joins the tx's write set, so a single global counter makes <b>every</b> sponsored tx wait in one queue.
+        Lanes maps each sender's footprint and proves which slots are really written by diffing storage at block N-1 → N.</p>
+    </div>
+    <div class="samples" data-for="lanes">
+      <span>Try:</span>
+      <button data-sample="challenge">ChallengeSponsor · A, B, C</button>
+      <button data-sample="hotslot">HotSlotSponsor (bad policy) · A, C</button>
+      <button data-sample="faucet">FaucetSponsor · A, B, C</button>
+    </div>
+    <form id="f-lanes" class="form">
+      <label>Sponsor <input name="sponsor" required spellcheck="false"></label>
+      <label>Senders <small>comma-separated addresses</small><textarea name="senders" rows="2" required spellcheck="false"></textarea></label>
+      <details><summary>Advanced</summary>
+        <div class="grid2">
+          <label>Target <input name="target" spellcheck="false"></label>
+          <label>Calldata <input name="data" spellcheck="false"></label>
+          <label>Write-evidence txs <small>mined sponsored tx hashes</small><input name="tx" spellcheck="false"></label>
+          <label>Auto-find recent txs <input name="history" type="number" min="0" max="5" value="0"></label>
+        </div>
+      </details>
+      <div class="actions"><button class="primary" type="submit">Map the lanes</button><span class="status" id="s-lanes"></span></div>
+    </form>
+    <div id="o-lanes" class="out"></div>
+  </section>
+
+  <!-- Preflight -->
+  <section class="panel" data-panel="preflight" hidden>
+    <div class="intro">
+      <h2>Should I send this?</h2>
+      <p>Thirteen checks before signing: pre-inclusion rejections (gas-price cap → <code>errcode 165</code> on Atlantic), the sponsor's decision and reason,
+        target reverts that still burn quota, gas bloat that over-reserves quota, the node's own sponsored simulation, and parallel safety.</p>
+    </div>
+    <div class="samples" data-for="preflight">
+      <span>Try:</span>
+      <button data-sample="go">A → run(1) · GO</button>
+      <button data-sample="declined">C, zero quota · declined</button>
+      <button data-sample="revert">A → run(0) · revert trap</button>
+      <button data-sample="cap">25 gwei · errcode 165</button>
+      <button data-sample="bloat">gasLimit 300000 · bloat</button>
+    </div>
+    <form id="f-preflight" class="form">
+      <div class="grid2">
+        <label>Sender <input name="sender" required spellcheck="false"></label>
+        <label>Sponsor <input name="sponsor" required spellcheck="false"></label>
+        <label>Target <input name="target" required spellcheck="false"></label>
+        <label>Calldata <input name="data" required spellcheck="false"></label>
+        <label>gasLimit <small>blank = estimate × 1.2</small><input name="gas" inputmode="numeric"></label>
+        <label>maxFeePerGas (gwei) <small>blank = network floor</small><input name="maxFee" inputmode="decimal"></label>
+      </div>
+      <label>Peers for parallel safety <small>optional, comma-separated</small><input name="peers" spellcheck="false"></label>
+      <div class="actions"><button class="primary" type="submit">Run preflight</button><span class="status" id="s-preflight"></span></div>
+    </form>
+    <div id="o-preflight" class="out"></div>
+  </section>
+
+  <!-- Attribute -->
+  <section class="panel" data-panel="attribute" hidden>
+    <div class="intro">
+      <h2>Who really paid?</h2>
+      <p>A declined <code>0x53</code> tx is still mined, and its receipt <b>still names the sponsor as payer</b> even though the sender paid.
+        Lanes decides from state instead: the sender's balance and nonce at N-1 vs N, <code>gasUsed × effectiveGasPrice</code>, and the sponsor's quota.
+        When the numbers fit neither explanation it says <b>UNRESOLVED</b>; it doesn't guess.</p>
+    </div>
+    <div class="samples" data-for="attribute">
+      <span>Try:</span>
+      <button data-sample="all">Our 5 boundary txs</button>
+      <button data-sample="declined">Declined (sender paid)</button>
+      <button data-sample="revert">Sponsored, reverted</button>
+    </div>
+    <form id="f-attribute" class="form">
+      <label>Tx hashes <small>one per line or comma-separated</small><textarea name="tx" rows="3" required spellcheck="false"></textarea></label>
+      <div class="actions"><button class="primary" type="submit">Attribute</button><span class="status" id="s-attribute"></span></div>
+    </form>
+    <div id="o-attribute" class="out"></div>
+  </section>
+
+  <!-- Verify -->
+  <section class="panel" data-panel="verify" hidden>
+    <div class="intro">
+      <h2>Don't trust our proof. Re-derive it.</h2>
+      <p>Every on-chain claim in our <a href="https://github.com/hackid02/pharos-lanes/blob/main/SUBMISSION_PROOF.md">SUBMISSION_PROOF.md</a> is also in
+        <a href="https://github.com/hackid02/pharos-lanes/blob/main/evidence/claims.json"><code>evidence/claims.json</code></a>.
+        This re-checks each one from raw chain state (receipt, balances, nonce, quota and storage slots at N-1 vs N), live, right now.</p>
+    </div>
+    <div class="actions"><button class="primary" id="b-verify">Verify all claims</button><span class="status" id="s-verify"></span></div>
+    <div id="o-verify" class="out"></div>
+  </section>
+
+  <footer class="foot">
+    <p>Same results from the terminal: <code>npx pharos-lanes check | preflight | attribute | verify</code> ·
+      <a href="https://github.com/hackid02/pharos-lanes">source</a> · Build Gasless on Pharos, Track 2.</p>
+    <p class="muted">Pharos Atlantic testnet (chain 688689) · RPC <code>atlantic.dplabs-internal.com</code> · nothing here signs or sends a transaction.</p>
+  </footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

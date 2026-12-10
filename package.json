@@ -1,7 +1,7 @@
 {
   "name": "pharos-lanes",
-  "version": "0.2.0",
-  "description": "Preflight and parallel-safety checks for Pharos sponsored (0x53) transactions: rejections, declines, revert quota burn, gas bloat, and serialized sponsor policies \u00e2\u20ac\u201d before you sign.",
+  "version": "0.3.0",
+  "description": "Preflight, parallel-safety, fee attribution and proof verification for Pharos sponsored (0x53) transactions: rejections (errcode 165), declines, revert quota burn, gas bloat, serialized sponsor policies, who really paid.",
   "type": "module",
   "bin": {
     "pharos-lanes": "dist/cli.js"
@@ -20,14 +20,18 @@
     "test": "tsc && node --test test/analyze.test.mjs test/preflight.test.mjs test/attribute.test.mjs",
     "prepublishOnly": "npm test",
     "snapshot": "node scripts/snapshot.cjs",
-    "boundaries": "node scripts/boundaries.mjs"
+    "boundaries": "node scripts/boundaries.mjs",
+    "build:web": "esbuild web/src/main.js --bundle --format=esm --minify --target=es2020 --legal-comments=none --outfile=web/app.js"
   },
   "keywords": [
     "pharos",
     "sponsored-transactions",
     "gasless",
     "access-list",
-    "parallel-execution"
+    "parallel-execution",
+    "fee-attribution",
+    "preflight",
+    "pharos-atlantic"
   ],
   "license": "MIT",
   "engines": {
@@ -38,6 +42,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "esbuild": "^0.24.2",
     "solc": "^0.8.28",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
@@ -46,7 +51,7 @@
     "type": "git",
     "url": "git+https://github.com/hackid02/pharos-lanes.git"
   },
-  "homepage": "https://github.com/hackid02/pharos-lanes#readme",
+  "homepage": "https://hackid02.github.io/pharos-lanes/",
   "bugs": {
     "url": "https://github.com/hackid02/pharos-lanes/issues"
   }
