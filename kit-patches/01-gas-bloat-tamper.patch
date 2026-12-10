@@ -1,0 +1,21 @@
+diff --git a/challenges/01-identity-and-call-isolation.mjs b/challenges/01-identity-and-call-isolation.mjs
+index c75f7b2..f02bc51 100755
+--- a/challenges/01-identity-and-call-isolation.mjs
++++ b/challenges/01-identity-and-call-isolation.mjs
+@@ -46,11 +46,14 @@ export function buildIsolationVectors({ accountAAddress, allowedTarget, validCal
+ 
+     // Vector 2: Account A tampers with the call (e.g. non-zero PROS transfer value = 1 wei,
+     // or unauthorized target/selector, or excessive gasLimit). Customize or add vectors!
++    // pharos-lanes: gas-bloat tamper. ChallengeSponsor caps gasLimit at 300000 (maxGasLimitPerTx);
++    // 300001 must be declined (GasLimitTooHigh) without touching A's budget. Lanes' preflight
++    // predicts this decline before signing (scripts/boundaries.mjs predict).
+     tamperedTxByA: {
+       to: allowedTarget,
+       data: validCalldata,
+-      value: 1n, // Tamper: attempting to transfer native value under sponsorship
+-      explicitGasLimit: null,
++      value: 0n,
++      explicitGasLimit: 300001n, // Tamper: one gas unit over the sponsor's per-tx cap
+     },
+   };
+ }
