@@ -1,5 +1,7 @@
 # pharos-lanes
 
+[![npm](https://img.shields.io/npm/v/pharos-lanes)](https://www.npmjs.com/package/pharos-lanes)
+
 Parallel-safety diagnostics for sponsored transactions on Pharos Atlantic testnet (chain 688689).
 
 Pharos runs transactions in parallel and detects conflicts by contract + storage slot. Every slot a
@@ -12,6 +14,12 @@ which of them are shared, which are actually written, and whether your senders' 
 > Build Gasless on Pharos — Track 2 (preflight tool).
 
 ## Quick start
+
+```bash
+npx pharos-lanes check --senders 0xAddr1,0xAddr2
+```
+
+Or from source:
 
 ```bash
 git clone https://github.com/hackid02/pharos-lanes && cd pharos-lanes
