@@ -37,7 +37,28 @@ Slots
 Verdict: ✅ PARALLEL-SAFE — senders touch no shared written slot; their txs can run in separate lanes.
 ```
 
-Exit code: `0` safe / at-risk, `2` serialized, `1` error. Use `--json` for the full machine-readable report.
+Exit code: `0` safe / at-risk, `2` serialized, `1` error — drop it into CI to block a sponsor policy that
+would serialize your users. `--json` prints the full machine-readable report, `--md` a Markdown report.
+
+## Live results (Atlantic, Dec 10 2026)
+
+| Sponsor | Shared slots | Verdict | Report |
+|---|---|---|---|
+| ChallengeSponsor `0xfa21…431B` | 1, read-only | ✅ parallel-safe | [evidence/lanes-challenge-sponsor.md](evidence/lanes-challenge-sponsor.md) |
+| FaucetSponsor `0x0873…1356` (proxy) | 2, read-only (incl. EIP-1967 impl slot) | ✅ parallel-safe | [evidence/lanes-faucet-sponsor.md](evidence/lanes-faucet-sponsor.md) |
+| HotSlotSponsor `0x0d53…90fA` (our fixture) | 1, **written** (global counter) | ⛔ serialized | [evidence/lanes-hotslot-sponsor.md](evidence/lanes-hotslot-sponsor.md) |
+
+[`contracts/HotSlotSponsor.sol`](contracts/HotSlotSponsor.sol) is a deliberately bad policy: it checks
+`ctx.sender == msg.sender` correctly, but bumps a global `totalSponsored` counter on every approval.
+It was deployed and exercised with two direct `willPay` calls (see
+[deployments/hotslot-688689.json](deployments/hotslot-688689.json)); Lanes proves the shared write from
+the storage diff and flags every sender pair. Reproduce: `node scripts/deploy-hotslot.cjs .env`.
+
+## Library
+
+```js
+import { footprint, writeEvidence, analyze } from 'pharos-lanes';
+```
 
 ## How it works
 
@@ -61,5 +82,6 @@ Run `node dist/cli.js --help`. Defaults target the event's ChallengeSponsor + Re
 ## Limits
 
 - A slot rewritten with the same value looks unchanged in a storage diff.
+- Per-sender slots marked `inferred-written` are written for *other* senders on-chain, not yet for this one.
 - Replaying at N-1 can fail for senders that weren't activated yet; those txs are skipped with a reason.
 - Footprints reflect the latest state; branches that depend on changing state may touch other slots.

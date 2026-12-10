@@ -18,7 +18,7 @@ export interface Footprint {
   targetError?: string;
 }
 
-async function accessList(p: JsonRpcProvider, tx: { from: string; to: string; data: string }, block: string | number = 'latest') {
+export async function accessList(p: JsonRpcProvider, tx: { from: string; to: string; data: string }, block: string | number = 'latest') {
   const r = await p.send('eth_createAccessList', [
     { from: tx.from, to: tx.to, data: tx.data, gas: toBeHex(1_000_000) },
     typeof block === 'number' ? toBeHex(block) : block,

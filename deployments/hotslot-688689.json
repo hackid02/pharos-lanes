@@ -1,0 +1,14 @@
+{
+  "contract": "HotSlotSponsor",
+  "chainId": 688689,
+  "address": "0x0d53E57c39b9b7E38CA1FbFb8a9528Cba7EC90fA",
+  "deployer": "0x03582AC4EFc6603D419700d297664E9a7B440d13",
+  "deployTx": "0xbf5e493e5ea63188111d514cd35777cc46a7e4bdc7d572b5d1f416dbe07bd056",
+  "deployBlock": 34323113,
+  "directWillPayTxs": {
+    "A": "0x7aef4f20dbb49167216291488388e042e65a210f5a368a5efecfada10b5ba26d",
+    "C": "0xecce05b664ae6c5430b16546cc6b9eab1d59ff05c949cdea77f5ded9ba5f7e92"
+  },
+  "totalSponsoredAfter": "2",
+  "note": "Lanes fixture: global counter in slot 0 makes every sponsored tx conflict. Never funded as a payer."
+}

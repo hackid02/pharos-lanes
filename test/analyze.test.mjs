@@ -14,7 +14,7 @@ test('per-sender written slots + shared read-only slot → parallel-safe', () =>
   );
   assert.equal(r.verdict, 'parallel-safe');
   assert.equal(r.slots.find(s => s.slot === slot(1)).access, 'read-only');
-  assert.equal(r.slots.find(s => s.slot === slot(100)).access, 'written');
+  assert.equal(r.slots.find(s => s.slot === slot(100)).access, 'inferred-written');
   assert.equal(r.perSenderWritesObserved, true);
 });
 

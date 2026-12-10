@@ -30,6 +30,7 @@ Options:
   --history <n>       Also auto-find up to n recent sponsored txs from the sponsor's logs (default: 3, 0 = off)
   --rpc <url>         RPC URL (default: Atlantic public RPC, or $PHAROS_RPC_URL)
   --json              Print the full report as JSON
+  --md                Print a Markdown report (for docs / submission proof)
 
 Nothing is ever sent: every check is eth_call / eth_createAccessList / eth_getStorageAt.`;
 
@@ -62,7 +63,7 @@ function printReport(r: Report, labels: Map<string, string>) {
   console.log('\nSlots');
   for (const s of r.slots.sort((x, y) => (x.scope === y.scope ? 0 : x.scope === 'shared' ? -1 : 1))) {
     const who = s.scope === 'shared' ? 'all/many' : s.senders.map(a => labels.get(a) ?? short(a)).join(',');
-    console.log(`  ${shortSlot(s.slot).padEnd(34)} ${s.where.join('+').padEnd(15)} ${s.scope.padEnd(11)} ${s.access.padEnd(11)} ${who}`);
+    console.log(`  ${shortSlot(s.slot).padEnd(34)} ${s.where.join('+').padEnd(15)} ${s.scope.padEnd(11)} ${s.access.padEnd(16)} ${who}`);
   }
   console.log(`\nWrite evidence (${r.evidence.length} real tx${r.evidence.length === 1 ? '' : 's'}, storage diff N-1 → N)`);
   for (const e of r.evidence) console.log(`  ${e.tx.slice(0, 12)}… block ${e.block}: ${e.written.length} written, ${e.unchanged.length} unchanged`);
@@ -80,6 +81,44 @@ function printReport(r: Report, labels: Map<string, string>) {
   console.log(`\nVerdict: ${msg}\n`);
 }
 
+const EXPLORER = 'https://atlantic.pharosscan.xyz';
+const VERDICT_MD: Record<Report['verdict'], string> = {
+  'parallel-safe': '✅ **PARALLEL-SAFE**: senders touch no shared written slot.',
+  'serialized': '⛔ **SERIALIZED**: senders share a slot that is written; their txs run one after another.',
+  'at-risk': '⚠️ **AT RISK**: senders share slots with no read-only proof.',
+};
+
+function markdownReport(r: Report, labels: Map<string, string>, sponsor: string, target: string, block: number): string {
+  const code = (x: string) => '`' + x + '`';
+  const name = (a: string) => (labels.get(a) ? `${labels.get(a)} ${code(a)}` : code(a));
+  const L: string[] = [];
+  L.push(`### Lanes report: sponsor ${code(sponsor)}`, '');
+  L.push(`Target ${code(target)} · checked at block ${block} · Pharos Atlantic (688689)`, '');
+  L.push(`**Verdict:** ${VERDICT_MD[r.verdict]}`, '');
+  L.push('| Sender | willPay | Sponsor slots | Target slots |', '|---|---|---|---|');
+  for (const f of r.senders) {
+    const d = f.approved === null ? 'error' : f.approved ? 'approved' : 'declined';
+    L.push(`| ${name(f.sender)} | ${d} | ${f.sponsorSlots.length} | ${f.targetSlots.length} |`);
+  }
+  L.push('', '| Contract | Slot | Touched by | Scope | Access |', '|---|---|---|---|---|');
+  for (const s of r.slots) {
+    const [a, k] = s.slot.split(':');
+    const who = s.scope === 'shared' ? 'all checked senders' : s.senders.map(x => labels.get(x) ?? x).join(', ');
+    L.push(`| ${code(a)} | ${code(k)} | ${s.where.join(' + ')} (${who}) | ${s.scope} | ${s.access} |`);
+  }
+  L.push('', '**Write evidence** (storage diff, block N-1 → N):', '');
+  if (!r.evidence.length) L.push('- none');
+  for (const e of r.evidence) L.push(`- [${code(e.tx)}](${EXPLORER}/tx/${e.tx}) (block ${e.block}): ${e.written.length} written, ${e.unchanged.length} unchanged`);
+  if (r.conflicts.length) {
+    L.push('', '**Conflicts:**', '');
+    for (const c of r.conflicts) {
+      const slots = c.slots.map(x => code(x.split(':')[1])).join(', ');
+      L.push(`- ${name(c.a)} × ${name(c.b)}: ${slots} ${c.proven ? '(written, proven)' : '(not proven read-only)'}`);
+    }
+  }
+  return L.join('\n');
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -88,7 +127,7 @@ async function main() {
       sponsor: { type: 'string', default: DEFAULTS.sponsor }, target: { type: 'string', default: DEFAULTS.target },
       data: { type: 'string', default: DEFAULTS.data }, gas: { type: 'string', default: '150000' },
       'max-fee': { type: 'string', default: '1' }, tx: { type: 'string' }, history: { type: 'string', default: '3' },
-      rpc: { type: 'string' }, json: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' },
+      rpc: { type: 'string' }, json: { type: 'boolean', default: false }, md: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' },
     },
   });
   if (values.help || positionals[0] !== 'check') { console.log(HELP); process.exit(values.help ? 0 : 1); }
@@ -106,7 +145,7 @@ async function main() {
     gasLimit: BigInt(values.gas!),
     maxFeePerGas: parseUnits(values['max-fee']!, 'gwei'),
   };
-  const log = (m: string) => { if (!values.json) console.error(m); };
+  const log = (m: string) => { if (!values.json && !values.md) console.error(m); };
 
   log(`Sponsor ${opts.sponsor}  target ${opts.calls[0].to}`);
   const fps = [];
@@ -129,6 +168,7 @@ async function main() {
 
   const report = analyze(fps, evidence);
   if (values.json) console.log(JSON.stringify(report, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
+  else if (values.md) console.log(markdownReport(report, labels, opts.sponsor, opts.calls[0].to, await p.getBlockNumber()));
   else printReport(report, labels);
   process.exit(report.verdict === 'serialized' ? 2 : 0);
 }

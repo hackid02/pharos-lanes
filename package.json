@@ -8,13 +8,18 @@
   },
   "main": "dist/index.js",
   "files": [
-    "dist"
+    "dist",
+    "dist",
+    "contracts",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/cli.ts",
     "probe": "node scripts/decline-probe.cjs",
-    "test": "tsc && node --test test/analyze.test.mjs"
+    "test": "tsc && node --test test/analyze.test.mjs",
+    "prepublishOnly": "npm test"
   },
   "keywords": [
     "pharos",
@@ -32,7 +37,16 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "solc": "^0.8.28",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hackid02/pharos-lanes.git"
+  },
+  "homepage": "https://github.com/hackid02/pharos-lanes#readme",
+  "bugs": {
+    "url": "https://github.com/hackid02/pharos-lanes/issues"
   }
 }

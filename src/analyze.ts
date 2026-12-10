@@ -2,7 +2,7 @@ import { Footprint, SlotKey } from './footprint.js';
 import { WriteEvidence } from './history.js';
 
 export type Scope = 'shared' | 'per-sender';
-export type Access = 'written' | 'read-only' | 'unverified';
+export type Access = 'written' | 'inferred-written' | 'read-only' | 'unverified';
 
 export interface SlotReport {
   slot: SlotKey;
@@ -60,7 +60,7 @@ export function analyze(fps: Footprint[], evidence: WriteEvidence[]): Report {
     let access: Access = 'unverified';
     if (written.has(slot)) access = 'written';
     else if (seenUnchanged.has(slot)) access = 'read-only';
-    else if (scope === 'per-sender' && perSenderWritesObserved && v.where.has('sponsor')) access = 'written';
+    else if (scope === 'per-sender' && perSenderWritesObserved && v.where.has('sponsor')) access = 'inferred-written';
     return { slot, scope, access, where: [...v.where], senders: [...v.senders] };
   });
 

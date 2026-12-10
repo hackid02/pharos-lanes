@@ -1,5 +1,5 @@
 import { JsonRpcProvider } from 'ethers';
-import { footprint, SlotKey } from './footprint.js';
+import { footprint, accessList, SlotKey } from './footprint.js';
 
 export interface WriteEvidence {
   tx: string;
@@ -33,17 +33,24 @@ export async function recentSponsoredTxs(p: JsonRpcProvider, sponsor: string, lo
  */
 export async function writeEvidence(p: JsonRpcProvider, txHash: string): Promise<WriteEvidence | null> {
   const tx = await p.send('eth_getTransactionByHash', [txHash]);
-  if (!tx || !tx.blockNumber || !tx.to || !tx.payer) return null;
+  if (!tx || !tx.blockNumber || !tx.to) return null;
   const n = Number(tx.blockNumber);
-  const calls = [{ to: tx.to, value: BigInt(tx.value), data: tx.input }];
-  const fp = await footprint(p, tx.from, {
-    sponsor: tx.payer,
-    calls,
-    gasLimit: BigInt(tx.gas),
-    maxFeePerGas: BigInt(tx.maxFeePerGas ?? tx.gasPrice),
-    block: n - 1,
-  });
-  const slots = [...new Set([...fp.sponsorSlots, ...fp.targetSlots])];
+  let slots: SlotKey[];
+  if (tx.payer) {
+    // Sponsored (0x53) tx: replay both the sponsor frame and the target call.
+    const fp = await footprint(p, tx.from, {
+      sponsor: tx.payer,
+      calls: [{ to: tx.to, value: BigInt(tx.value), data: tx.input }],
+      gasLimit: BigInt(tx.gas),
+      maxFeePerGas: BigInt(tx.maxFeePerGas ?? tx.gasPrice),
+      block: n - 1,
+    });
+    slots = [...fp.sponsorSlots, ...fp.targetSlots];
+  } else {
+    // Plain tx (e.g. a direct self-paid willPay call): replay the tx itself.
+    slots = (await accessList(p, { from: tx.from, to: tx.to, data: tx.input }, n - 1)).slots;
+  }
+  slots = [...new Set(slots)];
   const written: SlotKey[] = [];
   const unchanged: SlotKey[] = [];
   for (const k of slots) {
