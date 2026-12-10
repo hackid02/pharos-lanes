@@ -19,7 +19,8 @@ const sponsor = new Interface([
 ]);
 const app = new Interface(['function run(uint256 input) returns (uint256)']);
 
-const envFile = path.join(__dirname, '..', 'cohort_111.env');
+const envFile = process.argv[2] || [path.join(__dirname, '..', '.env'), path.join(__dirname, '..', 'cohort_111.env')].find(f => fs.existsSync(f));
+if (!envFile) { console.error('usage: node scripts/decline-probe.cjs [envFile]  (default .env)'); process.exit(1); }
 const env = Object.fromEntries(fs.readFileSync(envFile, 'utf8').split(/\r?\n/)
   .filter(l => /^\s*PRIVATE_KEY_[ABC]\s*=/.test(l))
   .map(l => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^["']|["']$/g, '')]; }));

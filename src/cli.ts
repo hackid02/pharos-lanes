@@ -59,7 +59,7 @@ function resolveSenders(list: string, env: Record<string, string>): string[] {
   return list.split(',').map(s => s.trim()).filter(Boolean).map(s => {
     if (/^0x[0-9a-fA-F]{40}$/.test(s)) return getAddress(s);
     const key = env[`PRIVATE_KEY_${s.toUpperCase()}`];
-    if (!key) throw new Error(`No address or PRIVATE_KEY_${s.toUpperCase()} for sender "${s}"`);
+    if (!key) throw new Error(`Sender "${s}" is not an address and PRIVATE_KEY_${s.toUpperCase()} was not found in the env file (--env, default .env). Pass a 0x address, or copy .env.example to .env and fill it in.`);
     return new Wallet(key).address;
   });
 }

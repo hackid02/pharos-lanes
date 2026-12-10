@@ -6,7 +6,8 @@ const { Wallet, JsonRpcProvider, Interface, formatEther, toBeHex } = require('et
 
 const ROOT = path.join(__dirname, '..');
 const label = process.argv[2] || 'manual';
-const envFile = process.argv[3] || path.join(ROOT, 'cohort_111.env');
+const envFile = process.argv[3] || [path.join(ROOT, '.env'), path.join(ROOT, 'cohort_111.env')].find(f => fs.existsSync(f));
+if (!envFile) { console.error('usage: node scripts/snapshot.cjs <label> [envFile]  (default .env)'); process.exit(1); }
 const SPONSOR = '0xfa219F1493D5ee63cEbC266327E40F0A299D431B';
 const REGISTRY = '0x6971878D08a820dCd2ac83a879752788aDE4F6C5';
 const iface = new Interface(['function remainingBudgetWei(address) view returns (uint256)']);
