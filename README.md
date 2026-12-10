@@ -17,6 +17,8 @@ A sponsored tx can go wrong in ways that cost real quota or gas, and most are in
 
 > Build Gasless on Pharos — Track 2 (preflight tool / SDK).
 
+![pharos-lanes output on Atlantic](docs/demo.svg)
+
 ## Quick start
 
 ```bash
@@ -102,7 +104,7 @@ find the hot slot before your users do.
 | FaucetSponsor `0x0873…1356` (proxy) | 2, read-only (incl. EIP-1967 impl slot) | ✅ parallel-safe | [evidence/lanes-faucet-sponsor.md](evidence/lanes-faucet-sponsor.md) |
 | HotSlotSponsor `0x0d53…90fA` (our fixture) | 1, **written** (global counter) | ⛔ serialized | [evidence/lanes-hotslot-sponsor.md](evidence/lanes-hotslot-sponsor.md) |
 
-[`contracts/HotSlotSponsor.sol`](contracts/HotSlotSponsor.sol) is a deliberately bad policy: it checks
+[`contracts/HotSlotSponsor.sol`](contracts/HotSlotSponsor.sol) ([verified on pharosscan](https://atlantic.pharosscan.xyz/address/0x0d53E57c39b9b7E38CA1FbFb8a9528Cba7EC90fA)) is a deliberately bad policy: it checks
 `ctx.sender == msg.sender` correctly, but bumps a global `totalSponsored` counter on every approval — the
 skill's "don't do this" example. It was deployed and exercised with two direct `willPay` calls (see
 [deployments/hotslot-688689.json](deployments/hotslot-688689.json)); Lanes proves the shared write from the

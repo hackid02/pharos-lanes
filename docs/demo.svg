@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="548" viewBox="0 0 900 548" role="img" aria-label="pharos-lanes terminal output">
+<rect width="100%" height="100%" rx="10" fill="#0d1117"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">
+<rect x="16" y="16" width="868" height="184" rx="8" fill="#161b22" stroke="#30363d"/>
+<circle cx="32" cy="31" r="5" fill="#ff5f56"/><circle cx="48" cy="31" r="5" fill="#ffbd2e"/><circle cx="64" cy="31" r="5" fill="#27c93f"/>
+<text x="80" y="35" fill="#8b949e" font-size="12">preflight — sponsor approves, target reverts (run(0))</text>
+<text x="30" y="60" fill="#79c0ff" xml:space="preserve">$ npx pharos-lanes preflight --sender A --sponsor 0x0873…1356 --data 0xa444f5e9…0000   # run(0)</text>
+<text x="30" y="80" fill="#3fb950" xml:space="preserve">  ✔ Sender activated   nonce 2, balance 0.0199 PROS</text>
+<text x="30" y="100" fill="#3fb950" xml:space="preserve">  ✔ Gas-price cap      10 gwei ≤ payer cap 20 gwei</text>
+<text x="30" y="120" fill="#3fb950" xml:space="preserve">  ✔ Water level        locked 999.97 PROS ≥ ~400 PROS needed</text>
+<text x="30" y="140" fill="#3fb950" xml:space="preserve">  ✔ Sponsor decision   willPay → true</text>
+<text x="30" y="160" fill="#f85149" xml:space="preserve">  ✖ Target call        reverts ZeroInput() — sponsor WOULD approve: burns 0.0015 PROS quota</text>
+<text x="30" y="180" fill="#f85149" font-weight="700" xml:space="preserve">Verdict: BLOCK  (exit 4)</text>
+<rect x="16" y="212" width="868" height="124" rx="8" fill="#161b22" stroke="#30363d"/>
+<circle cx="32" cy="227" r="5" fill="#ff5f56"/><circle cx="48" cy="227" r="5" fill="#ffbd2e"/><circle cx="64" cy="227" r="5" fill="#27c93f"/>
+<text x="80" y="231" fill="#8b949e" font-size="12">preflight — healthy call</text>
+<text x="30" y="256" fill="#79c0ff" xml:space="preserve">$ npx pharos-lanes preflight --sender B --peers A,C --sponsor 0x0873…1356</text>
+<text x="30" y="276" fill="#3fb950" xml:space="preserve">  ✔ Gas sizing         gasLimit 91431 (estimate 76192 + 20%) — reserves 0.00091 PROS</text>
+<text x="30" y="296" fill="#3fb950" xml:space="preserve">  ✔ Parallel safety    PARALLEL-SAFE against 4 peer(s)</text>
+<text x="30" y="316" fill="#3fb950" font-weight="700" xml:space="preserve">Verdict: GO  (exit 0)</text>
+<rect x="16" y="348" width="868" height="184" rx="8" fill="#161b22" stroke="#30363d"/>
+<circle cx="32" cy="363" r="5" fill="#ff5f56"/><circle cx="48" cy="363" r="5" fill="#ffbd2e"/><circle cx="64" cy="363" r="5" fill="#27c93f"/>
+<text x="80" y="367" fill="#8b949e" font-size="12">check — two sponsors, same senders</text>
+<text x="30" y="392" fill="#79c0ff" xml:space="preserve">$ npx pharos-lanes check --senders A,B,C                       # ChallengeSponsor</text>
+<text x="30" y="412" fill="#8b949e" xml:space="preserve">  slot 0x…01           shared      read-only</text>
+<text x="30" y="432" fill="#8b949e" xml:space="preserve">  slot 0x9bb9…67b0     per-sender  written    A   (one lane per sender)</text>
+<text x="30" y="452" fill="#3fb950" font-weight="700" xml:space="preserve">Verdict: PARALLEL-SAFE</text>
+<text x="30" y="472" fill="#79c0ff" xml:space="preserve">$ npx pharos-lanes check --senders A,B,C --sponsor 0x0d53…90fA # HotSlotSponsor</text>
+<text x="30" y="492" fill="#f85149" xml:space="preserve">  slot 0x…00           shared      WRITTEN    (totalSponsored += 1)</text>
+<text x="30" y="512" fill="#f85149" font-weight="700" xml:space="preserve">Verdict: SERIALIZED  (exit 2) — every sponsored tx runs one after another</text>
+</g>
+</svg>
