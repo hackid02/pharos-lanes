@@ -1,6 +1,6 @@
 {
   "name": "pharos-lanes",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Parallel-safety diagnostics for Pharos sponsored transactions: see which storage slots a sponsor's willPay touches per sender, and whether txs can run in parallel.",
   "type": "module",
   "bin": {

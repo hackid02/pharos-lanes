@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
-import { JsonRpcProvider, Wallet, getAddress, parseUnits } from 'ethers';
+import { Wallet, getAddress, parseUnits } from 'ethers';
+import { LanesProvider } from './provider.js';
 import { footprint } from './footprint.js';
 import { recentSponsoredTxs, writeEvidence, WriteEvidence } from './history.js';
 import { analyze, Report } from './analyze.js';
@@ -134,7 +135,7 @@ async function main() {
   if (!values.senders) throw new Error('--senders is required');
 
   const env = loadEnv(values.env!);
-  const p = new JsonRpcProvider(values.rpc ?? process.env.PHAROS_RPC_URL ?? DEFAULTS.rpc, 688689, { staticNetwork: true });
+  const p = new LanesProvider(values.rpc ?? process.env.PHAROS_RPC_URL ?? DEFAULTS.rpc);
   const senders = resolveSenders(values.senders, env);
   const labels = new Map<string, string>();
   values.senders.split(',').forEach((s, i) => { if (!s.trim().startsWith('0x')) labels.set(senders[i], s.trim().toUpperCase()); });
@@ -151,19 +152,30 @@ async function main() {
   const fps = [];
   for (const s of senders) { log(`  footprint ${short(s)}…`); fps.push(await footprint(p, s, opts)); }
 
-  const hashes = new Set((values.tx ?? '').split(',').map(s => s.trim()).filter(Boolean));
-  const n = Number(values.history);
-  if (n > 0) { log(`  searching sponsor logs for ${n} recent sponsored txs…`); (await recentSponsoredTxs(p, opts.sponsor, 20000, n)).forEach(h => hashes.add(h)); }
   const evidence: WriteEvidence[] = [];
-  for (const h of hashes) {
+  const tryTx = async (h: string) => {
     log(`  diffing storage around ${h.slice(0, 12)}…`);
     try {
       const e = await writeEvidence(p, h);
-      if (e) evidence.push(e); else log(`    skipped: not a sponsored tx (no payer)`);
+      if (e) { evidence.push(e); return true; }
+      log(`    skipped: not found / not mined`);
     } catch (err: any) {
       const why = err.error?.message || err.info?.error?.message || err.shortMessage || err.message;
       log(`    skipped: replay at block N-1 failed (${why}) — often the sender wasn't activated yet`);
     }
+    return false;
+  };
+
+  const explicit = [...new Set((values.tx ?? '').split(',').map(s => s.trim()).filter(Boolean))];
+  for (const h of explicit) await tryTx(h);
+
+  // --history n: keep going through recent sponsor txs until n of them replay successfully.
+  const n = Number(values.history);
+  if (n > 0) {
+    log(`  searching sponsor logs for ${n} usable recent sponsored txs…`);
+    const candidates = (await recentSponsoredTxs(p, opts.sponsor, 20000, n * 4)).filter(h => !explicit.includes(h));
+    let ok = 0;
+    for (const h of candidates) { if (ok >= n) break; if (await tryTx(h)) ok++; }
   }
 
   const report = analyze(fps, evidence);
