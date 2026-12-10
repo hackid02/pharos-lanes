@@ -7,3 +7,5 @@ export { analyze } from './analyze.js';
 export type { Report, SlotReport, Conflict, Scope, Access } from './analyze.js';
 export { encodeWillPay, decodeWillPay, CHAIN_ID } from './sponsor.js';
 export { LanesProvider, isTransient } from './provider.js';
+export { preflight, SPONSOR_REGISTRY, WATER_LEVEL_GAS } from './preflight.js';
+export type { PreflightInput, PreflightResult, Check, CheckStatus } from './preflight.js';

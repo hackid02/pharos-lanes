@@ -11,11 +11,11 @@
 
 ## Summary
 
-Lanes is a read-only preflight tool that shows, before signing, which storage slots a sponsored
-transaction touches for each sender — in the sponsor's `willPay` frame and in the target call — and
-whether those senders' transactions can execute in parallel on Pharos. It proves which slots are
-actually *written* by diffing storage at block N-1 → N around real transactions, and flags any slot
-shared between senders that would serialize them; it caught a deliberately "hot-slot" sponsor on-chain.
+Lanes is a read-only preflight tool and SDK for Pharos sponsored transactions: before signing, it
+checks every way a `0x53` tx can be rejected, declined (sender pays), burn quota on a target revert, or
+over-reserve quota through gas bloat — and, uniquely, whether the sponsor's `willPay` footprint forces
+senders to serialize. It proves which slots are actually written by diffing storage at block N-1 → N,
+and caught a deliberately "hot-slot" sponsor on-chain.
 
 ## Accounts
 
@@ -58,7 +58,29 @@ A's balance at N-1 and N · `QuotaReserved` log · `gasUsed × effectiveGasPrice
 | Storage slot A `0x9bb928ce…` | | | written |
 | Storage slot B `0x7149272b…` | | | unchanged |
 
-## Boundary 2 — Unauthorized sender is declined (Category A) — preflight ✅, on-chain **PENDING**
+## Boundary 2 — Approved call whose target reverts still burns quota (Category B) — preflight ✅, on-chain **PENDING**
+
+**Claim.** `willPay` runs before the target. If it approves and `run(0)` then reverts, the quota
+reservation and the payer's `gasUsed` are still spent. Lanes predicts this and blocks it before signing.
+
+**Reproducible preflight decision** ([evidence/preflight-revert-trap.md](evidence/preflight-revert-trap.md)):
+
+| Input | Value |
+|---|---|
+| Sender | A `0x53F494772e05f3E967ca8d739f6395D76cD43B3A` |
+| Payer | FaucetSponsor `0x0873E89858D3B08da1B7Bd63a8846a12FfdB1356` (block 34331011) |
+| Call | ReferenceApp `run(0)`, value 0, gasLimit 150000, maxFeePerGas 10 gwei |
+| Sponsor decision | `willPay` → `true` |
+| Target | reverts `ZeroInput()` (`0xaf458c07`) |
+| Decision | **BLOCK** (exit 4): "the sponsor WOULD approve, so this burns 0.0015 PROS of quota" |
+
+Reproduce: `npx pharos-lanes preflight --sender A --env .env --sponsor 0x0873E89858D3B08da1B7Bd63a8846a12FfdB1356 --data 0xa444f5e9` + 32 zero bytes.
+
+**On-chain** (to fill, kit kata 02 against ChallengeSponsor): A's approved `run(0)` → status 0,
+`QuotaReserved` present, `remainingBudgetWei(A)` reduced by the reservation, A's balance unchanged.
+Run Lanes preflight on the same inputs first and record that it predicted BLOCK.
+
+## Boundary 3 — Unauthorized sender is declined (Category A) — preflight ✅, on-chain **PENDING**
 
 **Claim.** Zero-quota C cannot obtain sponsorship, including by naming A in `payerData`; the
 decline writes nothing and does not touch A's or B's counters.
@@ -74,7 +96,9 @@ decline writes nothing and does not touch A's or B's counters.
 | `checkPayment` reason | `InsufficientBudget` (budget 0) |
 | Access list | slot `0x…01` (shared, read-only) + C's own budget slot `0x40ae79e8…71f7` |
 
-Reproduce: `npm run probe` or `npx pharos-lanes check --senders <C address>`.
+Reproduce: `npx pharos-lanes preflight --sender C --env .env` → **BLOCK**: "willPay → false —
+checkPayment: InsufficientBudget … A declined 0x53 tx is still included and the SENDER pays its gas"
+([evidence/preflight-c-declined.md](evidence/preflight-c-declined.md)).
 
 **On-chain** (to fill): C's spoof attempt via kata 01 → included, declined (no `QuotaReserved`
 log, budgets unchanged), with the fee bearer stated from C's balance delta.

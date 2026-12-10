@@ -1,6 +1,9 @@
 import { JsonRpcProvider } from 'ethers';
 import { footprint, accessList, SlotKey } from './footprint.js';
 
+/** How far back to search sponsor logs for real txs (public RPC caps getLogs at 1000 blocks per call). */
+export const HISTORY_LOOKBACK_BLOCKS = 100_000;
+
 export interface WriteEvidence {
   tx: string;
   block: number;

@@ -1,7 +1,7 @@
 {
   "name": "pharos-lanes",
-  "version": "0.1.1",
-  "description": "Parallel-safety diagnostics for Pharos sponsored transactions: see which storage slots a sponsor's willPay touches per sender, and whether txs can run in parallel.",
+  "version": "0.2.0",
+  "description": "Preflight and parallel-safety checks for Pharos sponsored (0x53) transactions: rejections, declines, revert quota burn, gas bloat, and serialized sponsor policies — before you sign.",
   "type": "module",
   "bin": {
     "pharos-lanes": "dist/cli.js"

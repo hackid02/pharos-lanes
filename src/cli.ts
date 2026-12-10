@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
-import { Wallet, getAddress, parseUnits } from 'ethers';
+import { Wallet, getAddress, parseUnits, formatUnits } from 'ethers';
 import { LanesProvider } from './provider.js';
+import { preflight, PreflightResult, CheckStatus } from './preflight.js';
 import { footprint } from './footprint.js';
-import { recentSponsoredTxs, writeEvidence, WriteEvidence } from './history.js';
+import { recentSponsoredTxs, writeEvidence, WriteEvidence, HISTORY_LOOKBACK_BLOCKS } from './history.js';
 import { analyze, Report } from './analyze.js';
 
 const DEFAULTS = {
@@ -14,10 +15,22 @@ const DEFAULTS = {
   data: '0xa444f5e90000000000000000000000000000000000000000000000000000000000000001', // run(1)
 };
 
-const HELP = `pharos-lanes — parallel-safety diagnostics for Pharos sponsored transactions
+const HELP = `pharos-lanes — preflight & parallel-safety diagnostics for Pharos sponsored (0x53) transactions
 
 Usage:
-  pharos-lanes check [options]
+  pharos-lanes preflight --sender <addr|A> [options]   Everything to check before signing one sponsored tx:
+      sender activation, fee floor, payer exit (161), gas-price cap (160), water level (159),
+      gas sizing / quota bloat, sponsor decision + reason, quota headroom, target revert
+      (which would still burn quota), and parallel safety. Exit: 0 GO, 3 WARN, 4 BLOCK.
+  pharos-lanes check --senders <list> [options]        Parallel-safety report across several senders.
+      Exit: 0 safe/at-risk, 2 serialized.
+
+Preflight-only options:
+  --sender <addr|A>   The sender to check
+  --peers <list>      Other senders to test parallel safety against
+  --value <wei>       Native value of the call (default 0)
+  --payer-data <hex>  payerData for the sponsor (default 0x)
+  (--gas / --max-fee default to the recommended estimate×1.2 / max(eth_gasPrice, baseFee))
 
 Options:
   --senders <list>    Comma-separated addresses, or A,B,C to load PRIVATE_KEY_A.. from --env
@@ -120,22 +133,85 @@ function markdownReport(r: Report, labels: Map<string, string>, sponsor: string,
   return L.join('\n');
 }
 
+const ICON: Record<CheckStatus, string> = { pass: '✅', warn: '⚠️ ', fail: '⛔', info: 'ℹ️ ' };
+const VERDICT_TEXT: Record<PreflightResult['verdict'], string> = {
+  GO: '✅ GO — safe to sign and send.',
+  WARN: '⚠️  WARN — will likely work, but read the warnings first.',
+  BLOCK: '⛔ BLOCK — do not send: it would be rejected, declined (sender pays), or burn quota for nothing.',
+};
+
+function printPreflight(r: PreflightResult, labels: Map<string, string>) {
+  const who = labels.get(r.sender) ? `${labels.get(r.sender)} ${r.sender}` : r.sender;
+  console.log(`\nPreflight  sender ${who}\n           sponsor ${r.sponsor} · block ${r.block}\n`);
+  for (const c of r.checks) {
+    console.log(`  ${ICON[c.status]} ${c.title.padEnd(17)} ${c.detail}`);
+    if (c.fix && (c.status === 'fail' || c.status === 'warn')) console.log(`     ${''.padEnd(17)} → ${c.fix}`);
+  }
+  const pl = r.plan;
+  console.log(`\n  Plan: gasLimit ${pl.gasLimit}${pl.recommendedGasLimit ? ` (recommended ${pl.recommendedGasLimit})` : ''}, maxFeePerGas ${formatUnits(BigInt(pl.maxFeePerGas), 'gwei')} gwei → quota reserve ${pl.reservePros} PROS`);
+  console.log(`\nVerdict: ${VERDICT_TEXT[r.verdict]}\n`);
+}
+
+function preflightMarkdown(r: PreflightResult, labels: Map<string, string>): string {
+  const code = (x: string) => '`' + x + '`';
+  const who = labels.get(r.sender) ? `${labels.get(r.sender)} ${code(r.sender)}` : code(r.sender);
+  const L = [
+    `### Lanes preflight: ${who} → sponsor ${code(r.sponsor)}`, '',
+    `Block ${r.block} · Pharos Atlantic (688689) · **Verdict: ${r.verdict}**`, '',
+    '| | Check | Result | Fix |', '|---|---|---|---|',
+    ...r.checks.map(c => `| ${ICON[c.status].trim()} | ${c.title} | ${c.detail.replace(/\|/g, '\\|')} | ${c.fix && c.status !== 'pass' && c.status !== 'info' ? c.fix : ''} |`),
+    '',
+    `**Plan:** gasLimit ${code(r.plan.gasLimit)}${r.plan.recommendedGasLimit ? ` (recommended ${code(r.plan.recommendedGasLimit)}, estimate ${code(r.plan.estimatedGas ?? '?')})` : ''}, ` +
+      `maxFeePerGas ${code(formatUnits(BigInt(r.plan.maxFeePerGas), 'gwei') + ' gwei')} → quota reserve ${code(r.plan.reservePros + ' PROS')}`,
+  ];
+  return L.join('\n');
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       senders: { type: 'string' }, env: { type: 'string', default: '.env' },
       sponsor: { type: 'string', default: DEFAULTS.sponsor }, target: { type: 'string', default: DEFAULTS.target },
-      data: { type: 'string', default: DEFAULTS.data }, gas: { type: 'string', default: '150000' },
-      'max-fee': { type: 'string', default: '1' }, tx: { type: 'string' }, history: { type: 'string', default: '3' },
+      data: { type: 'string', default: DEFAULTS.data }, gas: { type: 'string' },
+      'max-fee': { type: 'string' }, tx: { type: 'string' }, history: { type: 'string', default: '3' },
+      sender: { type: 'string' }, peers: { type: 'string' }, value: { type: 'string' }, 'payer-data': { type: 'string' },
       rpc: { type: 'string' }, json: { type: 'boolean', default: false }, md: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' },
     },
   });
-  if (values.help || positionals[0] !== 'check') { console.log(HELP); process.exit(values.help ? 0 : 1); }
-  if (!values.senders) throw new Error('--senders is required');
+  const cmd = positionals[0];
+  if (values.help || (cmd !== 'check' && cmd !== 'preflight')) { console.log(HELP); process.exit(values.help ? 0 : 1); }
 
   const env = loadEnv(values.env!);
   const p = new LanesProvider(values.rpc ?? process.env.PHAROS_RPC_URL ?? DEFAULTS.rpc);
+
+  if (cmd === 'preflight') {
+    if (!values.sender) throw new Error('--sender is required');
+    const [sender] = resolveSenders(values.sender, env);
+    const peers = values.peers ? resolveSenders(values.peers, env) : [];
+    const labels = new Map<string, string>();
+    [[values.sender, [sender]], [values.peers ?? '', peers]].forEach(([list, addrs]) =>
+      (list as string).split(',').forEach((s, i) => { if (s.trim() && !s.trim().startsWith('0x')) labels.set((addrs as string[])[i], s.trim().toUpperCase()); }));
+    if (!values.json && !values.md) console.error(`Preflight ${short(sender)} → sponsor ${short(values.sponsor!)} target ${short(values.target!)}…`);
+    const r = await preflight(p, {
+      sender, peers,
+      sponsor: values.sponsor!, target: values.target!, data: values.data!,
+      value: values.value ? BigInt(values.value) : 0n,
+      payerData: values['payer-data'],
+      gasLimit: values.gas ? BigInt(values.gas) : undefined,
+      maxFeePerGas: values['max-fee'] ? parseUnits(values['max-fee'], 'gwei') : undefined,
+      history: Number(values.history),
+      txEvidence: (values.tx ?? '').split(',').map(s => s.trim()).filter(Boolean),
+    });
+    if (values.json) console.log(JSON.stringify(r, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
+    else if (values.md) console.log(preflightMarkdown(r, labels));
+    else printPreflight(r, labels);
+    process.exit(r.verdict === 'BLOCK' ? 4 : r.verdict === 'WARN' ? 3 : 0);
+  }
+
+  if (!values.senders) throw new Error('--senders is required');
+  values.gas ??= '150000';
+  values['max-fee'] ??= '1';
   const senders = resolveSenders(values.senders, env);
   const labels = new Map<string, string>();
   values.senders.split(',').forEach((s, i) => { if (!s.trim().startsWith('0x')) labels.set(senders[i], s.trim().toUpperCase()); });
@@ -173,7 +249,7 @@ async function main() {
   const n = Number(values.history);
   if (n > 0) {
     log(`  searching sponsor logs for ${n} usable recent sponsored txs…`);
-    const candidates = (await recentSponsoredTxs(p, opts.sponsor, 20000, n * 4)).filter(h => !explicit.includes(h));
+    const candidates = (await recentSponsoredTxs(p, opts.sponsor, HISTORY_LOOKBACK_BLOCKS, n * 4)).filter(h => !explicit.includes(h));
     let ok = 0;
     for (const h of candidates) { if (ok >= n) break; if (await tryTx(h)) ok++; }
   }
