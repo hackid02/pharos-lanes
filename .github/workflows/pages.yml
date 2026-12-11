@@ -24,7 +24,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci && npm run build:web
-      - run: mkdir -p _site && cp web/index.html web/style.css web/app.js _site/
+      - run: mkdir -p _site && cp web/index.html web/style.css web/app.js web/og.png _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
