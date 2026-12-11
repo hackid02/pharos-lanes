@@ -12,6 +12,8 @@ export interface WriteEvidence {
   written: SlotKey[];
   /** Slots that were touched but unchanged (read, or rewritten with the same value). */
   unchanged: SlotKey[];
+  /** 'tx' (default) = storage diff around a mined tx; 'trace' = SSTORE/SLOAD set from a local willPay trace. */
+  kind?: 'tx' | 'trace';
 }
 
 /**

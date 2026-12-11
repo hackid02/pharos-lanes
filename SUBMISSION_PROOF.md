@@ -4,12 +4,12 @@
 > confirmed on-chain 2026-12-10 17:33–17:35 UTC. Every Lanes prediction was generated **before** any
 > tx was sent and matched the receipt ([evidence/boundary-verification.md](evidence/boundary-verification.md)).
 
-- **Team**: cohort_111 · GitHub [hackid02](https://github.com/hackid02)
+- **Team**: hackid (cohort_111) · GitHub [hackid02](https://github.com/hackid02)
 - **Track**: 2 — Preflight tool / SDK
 - **Repo**: https://github.com/hackid02/pharos-lanes · commit: *(final hash recorded at submission)*
-- **Package**: [`pharos-lanes` on npm](https://www.npmjs.com/package/pharos-lanes): `npx pharos-lanes preflight | check | attribute | verify`
+- **Package**: [`pharos-lanes` on npm](https://www.npmjs.com/package/pharos-lanes): `npx pharos-lanes audit | preflight | send | check | watch | attribute | verify`
 - **Live inspector**: https://hackid02.github.io/pharos-lanes/ (the same library in the browser, read-only)
-- **One-command proof check**: `npx pharos-lanes verify evidence/claims.json` re-derives every on-chain claim below from chain state (7/7 hold, [evidence/verify.md](evidence/verify.md); CI runs it on every push)
+- **One-command proof check**: `npx pharos-lanes verify evidence/claims.json` re-derives every on-chain claim below from chain state (13/13 hold; CI runs it on every push). `npm run reproduce` re-derives **everything** (tests, claims, checks, audits, preflights): 14/14, [evidence/reproduce.md](evidence/reproduce.md)
 - **Environment**: Pharos Atlantic testnet, chain ID `688689`, public RPC `https://atlantic.dplabs-internal.com`
 
 ## Summary
@@ -22,6 +22,14 @@ and caught a deliberately "hot-slot" sponsor on-chain. After mining, `attribute`
 balance and nonce deltas (declined receipts still name the sponsor as `payer`), and `verify` lets a reviewer re-derive
 every claim in this file with one command. Along the way we found that Atlantic returns **errcode 165** for the
 gas-price refusal, where the kit's table says 160 ([evidence/errcode-probe-gasprice.json](evidence/errcode-probe-gasprice.json)).
+
+**v0.4.0 additions** (evidence in [the section below](#additional-on-chain-evidence--v040-policy-audit-beforeafter-fix-guarded-send)):
+`audit` checks every rule of the kit's `SPONSOR_POLICY_NOTES` against an **opcode trace** of the deployed `willPay`
+(replayed in a local EVM, result cross-checked with the node's own `eth_call`). It found that the public
+**FaucetSponsor reads `block.timestamp`** (its daily allowance), which the notes advise against. A before/after pair
+(HotSlotSponsor → ShardedSponsor) shows **SERIALIZED → PARALLEL-SAFE** on-chain. `send` puts the preflight in the
+signing path, and two guarded sends from A proved that signing at `eth_gasPrice` (the kit's default) burns **5× the
+quota** of signing at 2 × baseFee for the identical fee.
 
 ## Accounts
 
@@ -174,6 +182,46 @@ Two direct self-paid `willPay` calls:
 Lanes verdict: **SERIALIZED** (exit code 2) — [evidence/lanes-hotslot-sponsor.md](evidence/lanes-hotslot-sponsor.md).
 Same tool on ChallengeSponsor and FaucetSponsor: **PARALLEL-SAFE**.
 
+## Additional on-chain evidence — v0.4.0: policy audit, before/after fix, guarded send
+
+All txs below are from our own wallets A and C (B was not used again). Every one is a claim in
+[evidence/claims.json](evidence/claims.json), re-checked by `verify` (13/13).
+
+**1. Before → after fix (Category B: shared state / quota accounting).** [ShardedSponsor](contracts/ShardedSponsor.sol) is
+[HotSlotSponsor](contracts/HotSlotSponsor.sol) with the global counter replaced by a per-sender mapping and an event.
+Both are verified on pharosscan and unfunded (called directly, self-paid).
+
+| Contract | Tx | From | Storage N-1 → N | Claim |
+|---|---|---|---|---|
+| HotSlotSponsor [`0x0d53…90fA`](https://atlantic.pharosscan.xyz/address/0x0d53E57c39b9b7E38CA1FbFb8a9528Cba7EC90fA) | [`0x7aef4f20…`](https://atlantic.pharosscan.xyz/tx/0x7aef4f20dbb49167216291488388e042e65a210f5a368a5efecfada10b5ba26d) | A | **slot 0 changed** (global) | `hotslot-A` |
+| | [`0xecce05b6…`](https://atlantic.pharosscan.xyz/tx/0xecce05b664ae6c5430b16546cc6b9eab1d59ff05c949cdea77f5ded9ba5f7e92) | C | **slot 0 changed** again → every sender conflicts | `hotslot-C` |
+| ShardedSponsor [`0x7776…92a3`](https://atlantic.pharosscan.xyz/address/0x7776Ae8a16DF6cFA8B97Bc30909a88a0eE1d92a3) | [`0x99f21234…`](https://atlantic.pharosscan.xyz/tx/0x99f21234f9664d535ea9cebe90fd46fb4a8bf828007dff25e8907b6fb6bb10d9) | A | only A's slot changed; slot 0 and C's slot unchanged | `sharded-A` |
+| | [`0xe01a5b87…`](https://atlantic.pharosscan.xyz/tx/0xe01a5b879275604f4eb82234bb74ab0e4c28004c3b98a2603aca0b0d3efab3a3) | C | only C's slot changed; slot 0 and A's slot unchanged | `sharded-C` |
+| RuleBreakerSponsor [`0x0D46…6cCD`](https://atlantic.pharosscan.xyz/address/0x0D46093dbE0a8DD278e4109c771449EAb04F6cCD) | [`0xaa8e975a…`](https://atlantic.pharosscan.xyz/tx/0xaa8e975a8884f526656bee2380d886253b1791e91c653e52b10bd12ec7887f3c) / [`0xf7f090f4…`](https://atlantic.pharosscan.xyz/tx/0xf7f090f465fc0eac2eeccb99bca57caa523a4c3446352cbde5a231e2da78c229) | A / C | slots 0 and 1 changed by both | `rulebreaker-A/C` |
+
+Lanes: `check` HotSlot ⛔ SERIALIZED ([report](evidence/lanes-hotslot-sponsor.md)) → Sharded ✅ PARALLEL-SAFE ([report](evidence/lanes-sharded-sponsor.md));
+`audit` HotSlot ⛔ FAIL → Sharded ✅ PASS ([audit-hotslot.md](evidence/audit-hotslot.md), [audit-sharded.md](evidence/audit-sharded.md)).
+
+**2. Sponsor-policy audit of live sponsors (Category A: identity / call isolation, plus the kit's determinism rules).**
+Each audit traces `willPay` for A, B and C (read-only; B's address is only *read*), runs a spoof probe (A describing B as
+`ctx.sender`) and gasLimit / value probes. Every local trace returned exactly what the node's `eth_call` returned.
+
+| Sponsor | Identity | Deterministic | External calls | Write set | Verdict |
+|---|---|---|---|---|---|
+| ChallengeSponsor | ✅ spoof declined | ✅ | ✅ none | ✅ per-sender | **PASS** ([report](evidence/audit-challenge.md)) |
+| FaucetSponsor (public) | ✅ | ⛔ **TIMESTAMP** at pc 5717; one day later it writes a different value to the same per-sender slot | ✅ proxy only | ✅ per-sender | **FAIL** ([report](evidence/audit-faucet.md)) |
+| RuleBreakerSponsor (fixture) | ⛔ spoof approved | ⛔ TIMESTAMP, NUMBER | ⛔ STATICCALL registry | ⛔ slots 0, 1 | **FAIL** ([report](evidence/audit-rulebreaker.md)) |
+
+**3. Guarded send + quota-per-call finding (Category B: fee attribution / quota accounting).** `pharos-lanes send --sender A --broadcast`
+twice, with the same call and only `maxFeePerGas` changed. Both outcomes matched the prediction ([send-guarded.md](evidence/send-guarded.md)).
+
+| Tx | maxFeePerGas | Fee (payer paid) | A's balance Δ | A's quota Δ | Claim |
+|---|---|---|---|---|---|
+| [`0xb1460e3d…`](https://atlantic.pharosscan.xyz/tx/0xb1460e3d1cc1900b7fbbaa8a920d812a7d35b7054339276e4c9bbd539a7a95b2) | 10 gwei (`eth_gasPrice`, kit default) | 0.000034266 | 0 | **−0.00053477** | `send-10gwei` |
+| [`0x2bd413f5…`](https://atlantic.pharosscan.xyz/tx/0x2bd413f58d9170860dec53aff007502a4b88c265d4630295dbbf47553b51c880) | 2 gwei (2 × baseFee, Lanes default) | 0.000034266 | 0 | **−0.000106954** | `send-2gwei` |
+
+Same fee, 5× less quota: a 0.02 PROS budget covers ~37 calls at 10 gwei and ~187 at 2 gwei.
+
 ## Fee attribution method
 
 For every boundary transaction we report, independently of shared vault balance noise:
@@ -196,7 +244,8 @@ the fee charged is `gasUsed × 1 gwei`. The gap is quota consumed but not spent.
 
 ```bash
 git clone https://github.com/hackid02/pharos-lanes && cd pharos-lanes
-npm ci && npm test                 # build + 28 offline unit tests (fake RPC)
+npm ci && npm test                 # build + 36 offline tests (incl. 6 contract tests on an in-memory EVM)
+npm run reproduce                  # ≈5 min: tests + 13 claims + checks + 5 audits + preflights + watch → 14/14
 npx pharos-lanes verify evidence/claims.json                          # every on-chain claim in this file, re-derived (exit 0)
 npx pharos-lanes attribute 0xb82510ae5c6e4a8b609fb119d13e499004ddb166cdd673b95ad0412bca4ad33c,0x6ddfe86fa1a07c03c9615e0b7971e9c108f1c7d206aea39a3cb6da7a69b6d7d8,0x83685dae613c58f0046c4ff926331729b37f764c7ab2f55d25e6a98a4ace808d
 cp .env.example .env               # reviewer fills PRIVATE_KEY_A/B/C (only used to derive addresses)

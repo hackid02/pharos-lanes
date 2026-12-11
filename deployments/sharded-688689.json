@@ -1,0 +1,31 @@
+{
+  "contract": "ShardedSponsor",
+  "chainId": 688689,
+  "address": "0x7776Ae8a16DF6cFA8B97Bc30909a88a0eE1d92a3",
+  "deployer": "0x03582AC4EFc6603D419700d297664E9a7B440d13",
+  "deployTx": "0xd8fa6358fc05002cae380bf8cac111679785755658fed3081c80d7bfa88ee669",
+  "deployBlock": 34411544,
+  "constructorArgs": [],
+  "compiler": "0.8.28+commit.7893614a.Emscripten.clang",
+  "settings": {
+    "optimizer": {
+      "enabled": true,
+      "runs": 200
+    },
+    "evmVersion": "cancun",
+    "outputSelection": {
+      "*": {
+        "*": [
+          "abi",
+          "evm.bytecode.object",
+          "evm.deployedBytecode.object"
+        ]
+      }
+    }
+  },
+  "directWillPayTxs": {
+    "A": "0x99f21234f9664d535ea9cebe90fd46fb4a8bf828007dff25e8907b6fb6bb10d9",
+    "C": "0xe01a5b879275604f4eb82234bb74ab0e4c28004c3b98a2603aca0b0d3efab3a3"
+  },
+  "note": "Lanes \"after\" fixture: HotSlotSponsor with the hot slot fixed (per-sender mapping + event). Never funded as a payer."
+}

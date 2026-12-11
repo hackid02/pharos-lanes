@@ -1,7 +1,7 @@
 {
   "name": "pharos-lanes",
-  "version": "0.3.0",
-  "description": "Preflight, parallel-safety, fee attribution and proof verification for Pharos sponsored (0x53) transactions: rejections (errcode 165), declines, revert quota burn, gas bloat, serialized sponsor policies, who really paid.",
+  "version": "0.4.0",
+  "description": "Sponsor-policy audit (opcode trace of willPay), preflight, guarded send, parallel-safety, pool monitor, fee attribution and proof verification for Pharos sponsored (0x53) transactions.",
   "type": "module",
   "bin": {
     "pharos-lanes": "dist/cli.js"
@@ -17,11 +17,12 @@
     "build": "tsc",
     "dev": "tsx src/cli.ts",
     "probe": "node scripts/decline-probe.cjs",
-    "test": "tsc && node --test test/analyze.test.mjs test/preflight.test.mjs test/attribute.test.mjs",
+    "test": "tsc && node --test test/analyze.test.mjs test/preflight.test.mjs test/attribute.test.mjs test/contracts.test.mjs",
     "prepublishOnly": "npm test",
     "snapshot": "node scripts/snapshot.cjs",
     "boundaries": "node scripts/boundaries.mjs",
-    "build:web": "esbuild web/src/main.js --bundle --format=esm --minify --target=es2020 --legal-comments=none --outfile=web/app.js"
+    "build:web": "esbuild web/src/main.js --bundle --format=esm --minify --target=es2020 --legal-comments=none --outfile=web/app.js",
+    "reproduce": "node scripts/reproduce.mjs"
   },
   "keywords": [
     "pharos",
@@ -31,13 +32,21 @@
     "parallel-execution",
     "fee-attribution",
     "preflight",
-    "pharos-atlantic"
+    "pharos-atlantic",
+    "audit",
+    "evm-trace",
+    "paymaster",
+    "monitor"
   ],
   "license": "MIT",
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
+    "@ethereumjs/common": "^10.1.3",
+    "@ethereumjs/evm": "^10.1.3",
+    "@ethereumjs/statemanager": "^10.1.3",
+    "@ethereumjs/util": "^10.1.3",
     "ethers": "^6.17.0"
   },
   "devDependencies": {

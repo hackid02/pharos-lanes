@@ -13,7 +13,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test          # tsc + 27 offline unit tests (fake RPC, no network)
+      - run: npm test          # tsc + 36 offline tests incl. contract tests on an in-memory EVM (no network)
       - run: npm run build:web # the browser bundle must build from the same library source
   verify-on-chain:
     # Re-derives every committed claim in evidence/claims.json from live Atlantic state.
@@ -27,3 +27,17 @@ jobs:
           cache: npm
       - run: npm ci && npm run build
       - run: node dist/cli.js verify evidence/claims.json
+  reproduce:
+    # Everything a reviewer would run: claims, checks, audits, preflights, watch (public RPC, no keys).
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm run build
+      - run: npm run reproduce -- --quick --md reproduce.md
+      - if: always()
+        run: cat reproduce.md >> "$GITHUB_STEP_SUMMARY" || true

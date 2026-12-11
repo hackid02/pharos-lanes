@@ -9,6 +9,11 @@ import { recentSponsoredTxs, writeEvidence, WriteEvidence, HISTORY_LOOKBACK_BLOC
 import { analyze, Report } from './analyze.js';
 import { attribute, Attribution } from './attribute.js';
 import { verifyClaims, Claim, ClaimResult } from './verify.js';
+import { audit, AuditResult, AuditStatus, traceEvidence } from './audit.js';
+import { traceWillPay } from './trace.js';
+import { encodeWillPay } from './sponsor.js';
+import { guardedSend, SendResult } from './send.js';
+import { watchOnce, formatSnapshot, WatchSnapshot } from './watch.js';
 
 const DEFAULTS = {
   rpc: 'https://atlantic.dplabs-internal.com',
@@ -30,6 +35,17 @@ Usage:
   pharos-lanes attribute <txhash>[,<txhash>...]        Who REALLY paid for mined txs: sender balance N-1 -> N,
       nonce, fee, quota delta. Never trusts receipt.payer (declined txs name the sponsor too).
       Says UNRESOLVED instead of guessing. Exit: 0, or 5 if any tx is unresolved.
+  pharos-lanes audit --sponsor <addr> --senders <list> Sponsor policy audit: every rule in the kit's SPONSOR_POLICY_NOTES
+      (identity, canonical true, no clock/block reads, no external calls, no hot slot, gas cap, value)
+      checked against an opcode trace of the deployed willPay, replayed locally and cross-checked
+      with the node's eth_call. Two or more senders prove shared writes. Exit: 0 PASS, 3 WARN, 4 FAIL.
+  pharos-lanes send --sender <A> [options]             Guarded send: preflight, then sign the 0x53 tx with exactly the checked
+      plan, broadcast, wait, and attribute who really paid; compares the outcome with the prediction.
+      Dry run unless --broadcast. Refuses on BLOCK unless --force. Key from PRIVATE_KEY_<NAME> in --env.
+      Exit: 0 sent + prediction matched (or dry run), 4 refused/rejected, 8 outcome differs from prediction.
+  pharos-lanes watch --sponsor <addr> [--senders <list>] Pool monitor: locked balance vs water level, cap, pending exit, pause,
+      burn rate + runway measured from chain history, recent activity, per-sender quota.
+      --interval <s> to keep polling (NDJSON with --json); --once is the default. Exit: 0 ok, 3 warn, 4 alert.
   pharos-lanes verify [claims.json]                    Re-check every committed claim against the chain
       (default: evidence/claims.json). Exit: 0 all hold, 6 any mismatch.
 
@@ -38,7 +54,7 @@ Preflight-only options:
   --peers <list>      Other senders to test parallel safety against
   --value <wei>       Native value of the call (default 0)
   --payer-data <hex>  payerData for the sponsor (default 0x)
-  (--gas / --max-fee default to the recommended estimate×1.2 / max(eth_gasPrice, baseFee))
+  (--gas / --max-fee default to the recommended estimate×1.2 / 2×baseFee+tip: same fee as eth_gasPrice, a fraction of the quota)
 
 Options:
   --senders <list>    Comma-separated addresses, or A,B,C to load PRIVATE_KEY_A.. from --env
@@ -49,6 +65,11 @@ Options:
   --gas <n>           gasLimit for the sponsored tx  (default: 150000)
   --max-fee <gwei>    maxFeePerGas in gwei           (default: 1)
   --tx <hashes>       Comma-separated sponsored tx hashes to use as write evidence
+  --broadcast         send: actually broadcast (default: dry run, sign only)
+  --force             send: send even when preflight says BLOCK (reproduce a boundary on purpose)
+  --interval <s>      watch: poll every s seconds until interrupted
+  --window <blocks>   watch: blocks to measure the burn rate over (default 1000)
+  --no-trace          check/preflight: skip the local willPay trace (exact SSTORE/SLOAD sets) used as write evidence
   --history <n>       Also auto-find up to n recent sponsored txs from the sponsor's logs (default: 3, 0 = off)
   --rpc <url>         RPC URL (default: Atlantic public RPC, or $PHAROS_RPC_URL)
   --json              Print the full report as JSON
@@ -87,8 +108,11 @@ function printReport(r: Report, labels: Map<string, string>) {
     const who = s.scope === 'shared' ? 'all/many' : s.senders.map(a => labels.get(a) ?? short(a)).join(',');
     console.log(`  ${shortSlot(s.slot).padEnd(34)} ${s.where.join('+').padEnd(15)} ${s.scope.padEnd(11)} ${s.access.padEnd(16)} ${who}`);
   }
-  console.log(`\nWrite evidence (${r.evidence.length} real tx${r.evidence.length === 1 ? '' : 's'}, storage diff N-1 → N)`);
-  for (const e of r.evidence) console.log(`  ${e.tx.slice(0, 12)}… block ${e.block}: ${e.written.length} written, ${e.unchanged.length} unchanged`);
+  const nTx = r.evidence.filter(e => e.kind !== 'trace').length, nTr = r.evidence.length - nTx;
+  console.log(`\nWrite evidence (${nTr} willPay trace(s): exact SSTORE set · ${nTx} real tx(s): storage diff N-1 → N)`);
+  for (const e of r.evidence) console.log(e.kind === 'trace'
+    ? `  trace ${name(e.sender).padEnd(20)} willPay opcode trace @${e.block}: ${e.written.length} SSTORE slot(s), ${e.unchanged.length} read-only`
+    : `  ${e.tx.slice(0, 12)}… block ${e.block}: ${e.written.length} written, ${e.unchanged.length} unchanged`);
   if (!r.evidence.length) console.log('  none — written/read-only can\'t be proven; pass --tx or --history');
 
   console.log('\nConflicts');
@@ -128,9 +152,9 @@ function markdownReport(r: Report, labels: Map<string, string>, sponsor: string,
     const who = s.scope === 'shared' ? 'all checked senders' : s.senders.map(x => labels.get(x) ?? x).join(', ');
     L.push(`| ${code(a)} | ${code(k)} | ${s.where.join(' + ')} (${who}) | ${s.scope} | ${s.access} |`);
   }
-  L.push('', '**Write evidence** (storage diff, block N-1 → N):', '');
+  L.push('', '**Write evidence** (willPay opcode trace = exact SSTORE set; real tx = storage diff, block N-1 → N):', '');
   if (!r.evidence.length) L.push('- none');
-  for (const e of r.evidence) L.push(`- [${code(e.tx)}](${EXPLORER}/tx/${e.tx}) (block ${e.block}): ${e.written.length} written, ${e.unchanged.length} unchanged`);
+  for (const e of r.evidence) if (e.kind === 'trace') L.push(`- trace of ${name(e.sender)}'s willPay at block ${e.block}: ${e.written.length} SSTORE slot(s), ${e.unchanged.length} read-only (local EVM, matches the node's eth_call)`); else L.push(`- [${code(e.tx)}](${EXPLORER}/tx/${e.tx}) (block ${e.block}): ${e.written.length} written, ${e.unchanged.length} unchanged`);
   if (r.conflicts.length) {
     L.push('', '**Conflicts:**', '');
     for (const c of r.conflicts) {
@@ -208,6 +232,37 @@ function verifyMarkdown(rs: ClaimResult[], file: string, block: number): string 
   return L.join('\n');
 }
 
+const AICON: Record<AuditStatus, string> = { pass: '✅', warn: '⚠️ ', fail: '⛔', info: 'ℹ️ ' };
+const AUDIT_TEXT: Record<AuditResult['verdict'], string> = {
+  PASS: "✅ PASS — willPay follows every rule in the kit's SPONSOR_POLICY_NOTES on the traced paths.",
+  WARN: '⚠️  WARN — no hard violation, but read the warnings.',
+  FAIL: '⛔ FAIL — willPay breaks at least one sponsor-policy rule (see ⛔ above).',
+};
+
+function printAudit(r: AuditResult, labels: Map<string, string>) {
+  const name = (a: string) => labels.get(a) ? `${labels.get(a)} ${short(a)}` : short(a);
+  console.log(`\nAudit  sponsor ${r.sponsor} · block ${r.block}`);
+  for (const t of r.traces) console.log(`       trace ${name(t.sender).padEnd(18)} → ${t.approved ? 'approved' : 'declined'}: ${t.writes.length} SSTORE, ${t.reads.length} SLOAD, ${t.steps} opcodes${t.matchesNode ? ', matches node' : ', DIVERGED from node'}`);
+  console.log();
+  for (const c of r.checks) {
+    console.log(`  ${AICON[c.status]} ${c.id.padEnd(15)} ${c.detail}`);
+    if (c.fix && (c.status === 'fail' || c.status === 'warn')) console.log(`     ${''.padEnd(15)} → ${c.fix}`);
+  }
+  console.log(`\nVerdict: ${AUDIT_TEXT[r.verdict]}\n`);
+}
+
+function auditMarkdown(r: AuditResult, labels: Map<string, string>): string {
+  const code = (x: string) => '`' + x + '`';
+  const name = (a: string) => (labels.get(a) ? `${labels.get(a)} ${code(a)}` : code(a));
+  const L = [`### Lanes audit: sponsor ${code(r.sponsor)}`, '', `Block ${r.block} · Pharos Atlantic (688689) · **Verdict: ${r.verdict}**`, '',
+    "Rules from the starter kit's `docs/SPONSOR_POLICY_NOTES.md`, checked against an opcode trace of the deployed `willPay` (local EVM, state from the node's access list, result cross-checked with the node's `eth_call`).", '',
+    '| Sender | willPay | SSTORE | SLOAD | Opcodes | Matches node |', '|---|---|---|---|---|---|',
+    ...r.traces.map(t => `| ${name(t.sender)} | ${t.approved ? 'approved' : 'declined'} | ${t.writes.length} | ${t.reads.length} | ${t.steps} | ${t.matchesNode ? 'yes' : '**no**'} |`), '',
+    '| | Rule | Result | Fix |', '|---|---|---|---|',
+    ...r.checks.map(c => `| ${AICON[c.status].trim()} | ${c.rule} | ${c.detail.replace(/\|/g, '\\|')} | ${c.fix && (c.status === 'fail' || c.status === 'warn') ? c.fix : ''} |`)];
+  return L.join('\n');
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -217,11 +272,12 @@ async function main() {
       data: { type: 'string', default: DEFAULTS.data }, gas: { type: 'string' },
       'max-fee': { type: 'string' }, tx: { type: 'string' }, history: { type: 'string', default: '3' },
       sender: { type: 'string' }, peers: { type: 'string' }, value: { type: 'string' }, 'payer-data': { type: 'string' },
-      rpc: { type: 'string' }, json: { type: 'boolean', default: false }, md: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' },
+      rpc: { type: 'string' }, 'no-trace': { type: 'boolean', default: false }, broadcast: { type: 'boolean', default: false }, force: { type: 'boolean', default: false },
+      interval: { type: 'string' }, window: { type: 'string' }, json: { type: 'boolean', default: false }, md: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' },
     },
   });
   const cmd = positionals[0];
-  if (values.help || !['check', 'preflight', 'attribute', 'verify'].includes(cmd)) { console.log(HELP); process.exit(values.help ? 0 : 1); }
+  if (values.help || !['check', 'preflight', 'attribute', 'verify', 'audit', 'send', 'watch'].includes(cmd)) { console.log(HELP); process.exit(values.help ? 0 : 1); }
 
   const env = loadEnv(values.env!);
   const p = new LanesProvider(values.rpc ?? process.env.PHAROS_RPC_URL ?? DEFAULTS.rpc);
@@ -256,6 +312,68 @@ async function main() {
     process.exit(rs.every(r => r.ok) ? 0 : 6);
   }
 
+  if (cmd === 'watch') {
+    const senders = values.senders ? resolveSenders(values.senders, env) : [];
+    const input = { sponsor: values.sponsor!, senders, window: values.window ? Number(values.window) : undefined };
+    const exitFor = (s: WatchSnapshot) => (s.level === 'alert' ? 4 : s.level === 'warn' ? 3 : 0);
+    const show = (s: WatchSnapshot) => console.log(values.json ? JSON.stringify(s) : formatSnapshot(s) + '\n');
+    if (!values.interval) { const s = await watchOnce(p, input); show(s); process.exit(exitFor(s)); }
+    const every = Math.max(5, Number(values.interval)) * 1000;
+    for (;;) {
+      try {
+        show(await watchOnce(p, input));
+      } catch (e: any) { console.error(`watch: ${e.shortMessage || e.message} (retrying)`); }
+      await new Promise(r => setTimeout(r, every));
+    }
+  }
+
+  if (cmd === 'send') {
+    if (!values.sender) throw new Error('--sender is required (a name like A, whose PRIVATE_KEY_A is in --env)');
+    const key = env[`PRIVATE_KEY_${values.sender.toUpperCase()}`];
+    if (!key) throw new Error(`PRIVATE_KEY_${values.sender.toUpperCase()} not found in ${values.env}: send needs the sender's key (it is never printed or sent anywhere)`);
+    const wallet = new Wallet(key);
+    const quiet = values.json;
+    const r: SendResult = await guardedSend(p, {
+      wallet, sponsor: values.sponsor!, target: values.target!, data: values.data!,
+      value: values.value ? BigInt(values.value) : 0n, payerData: values['payer-data'],
+      gasLimit: values.gas ? BigInt(values.gas) : undefined,
+      maxFeePerGas: values['max-fee'] ? parseUnits(values['max-fee'], 'gwei') : undefined,
+      history: Number(values.history), trace: !values['no-trace'],
+      broadcast: values.broadcast, force: values.force,
+      onStatus: m => { if (!quiet) console.error(`  ${m}`); },
+    });
+    if (values.json) console.log(JSON.stringify(r, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
+    else {
+      const labels = new Map([[wallet.address, values.sender.toUpperCase()]]);
+      printPreflight(r.preflight, labels);
+      if (r.status === 'refused') console.log('Not sent: preflight says BLOCK. Fix the ⛔ checks above, or pass --force to reproduce the boundary on purpose.\n');
+      else if (r.status === 'dry-run') console.log(`Dry run: signed 0x53 tx ${r.hash} (${(r.raw!.length - 2) / 2} bytes), predicted outcome: ${r.predicted}. Add --broadcast to send it.\n`);
+      else if (r.status === 'rejected') console.log(`Rejected before inclusion (nothing was mined, nobody paid): ${r.error}\n`);
+      else if (r.status === 'timeout') console.log(`Broadcast ${r.hash}, but no receipt yet. Check later: pharos-lanes attribute ${r.hash}\n`);
+      else {
+        printAttribution(r.attribution!);
+        console.log(`\n${r.predictionMatched ? '✅' : '❌'} predicted ${r.predicted}, chain says ${r.attribution!.outcome}${r.predictionMatched ? ': preflight was right.' : ': PREFLIGHT WAS WRONG, please report it.'}\n   ${EXPLORER}/tx/${r.hash}\n`);
+      }
+    }
+    process.exit(r.status === 'refused' || r.status === 'rejected' ? 4 : r.status === 'mined' && !r.predictionMatched ? 8 : 0);
+  }
+
+  if (cmd === 'audit') {
+    if (!values.senders) throw new Error('--senders is required (two or more approved senders prove shared writes)');
+    const senders = resolveSenders(values.senders, env);
+    const labels = new Map<string, string>();
+    values.senders.split(',').forEach((s, i) => { if (!s.trim().startsWith('0x')) labels.set(senders[i], s.trim().toUpperCase()); });
+    if (!values.json && !values.md) console.error(`Auditing ${short(values.sponsor!)}: tracing willPay for ${senders.map(short).join(', ')}…`);
+    const r = await audit(p, {
+      sponsor: values.sponsor!, senders, calls: [{ to: getAddress(values.target!), value: 0n, data: values.data! }],
+      gasLimit: BigInt(values.gas ?? '150000'), maxFeePerGas: parseUnits(values['max-fee'] ?? '1', 'gwei'), payerData: values['payer-data'],
+    });
+    if (values.json) console.log(JSON.stringify(r, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
+    else if (values.md) console.log(auditMarkdown(r, labels));
+    else printAudit(r, labels);
+    process.exit(r.verdict === 'FAIL' ? 4 : r.verdict === 'WARN' ? 3 : 0);
+  }
+
   if (cmd === 'preflight') {
     if (!values.sender) throw new Error('--sender is required');
     const [sender] = resolveSenders(values.sender, env);
@@ -273,6 +391,7 @@ async function main() {
       maxFeePerGas: values['max-fee'] ? parseUnits(values['max-fee'], 'gwei') : undefined,
       history: Number(values.history),
       txEvidence: (values.tx ?? '').split(',').map(s => s.trim()).filter(Boolean),
+      trace: !values['no-trace'],
     });
     if (values.json) console.log(JSON.stringify(r, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
     else if (values.md) console.log(preflightMarkdown(r, labels));
@@ -312,6 +431,16 @@ async function main() {
     }
     return false;
   };
+
+  // Exact write sets: trace each sender's willPay locally (cross-checked against the node's eth_call).
+  if (!values['no-trace']) for (const s of senders) {
+    log(`  tracing willPay for ${short(s)}…`);
+    try {
+      const nonce = BigInt(await p.getTransactionCount(s));
+      const t = await traceWillPay(p, { sponsor: opts.sponsor, sender: s, gasPrice: opts.maxFeePerGas, data: encodeWillPay({ sender: s, nonce, gasLimit: opts.gasLimit, maxFeePerGas: opts.maxFeePerGas, calls: opts.calls }) });
+      if (t.matchesNode) evidence.push(traceEvidence(t)); else log(`    trace diverged from the node's eth_call: not used`);
+    } catch (err: any) { log(`    trace failed (${err.shortMessage || err.message}): not used`); }
+  }
 
   const explicit = [...new Set((values.tx ?? '').split(',').map(s => s.trim()).filter(Boolean))];
   for (const h of explicit) await tryTx(h);

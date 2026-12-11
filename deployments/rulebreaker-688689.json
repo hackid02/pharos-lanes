@@ -1,0 +1,34 @@
+{
+  "contract": "RuleBreakerSponsor",
+  "chainId": 688689,
+  "address": "0x0D46093dbE0a8DD278e4109c771449EAb04F6cCD",
+  "deployer": "0x03582AC4EFc6603D419700d297664E9a7B440d13",
+  "deployTx": "0x7d7f0ccb7e717cfc566aebfda02bb5b6efca9785f34f45c82207f8e14787d30e",
+  "deployBlock": 34411556,
+  "constructorArgs": [
+    "0x6971878D08a820dCd2ac83a879752788aDE4F6C5",
+    "1828525496"
+  ],
+  "compiler": "0.8.28+commit.7893614a.Emscripten.clang",
+  "settings": {
+    "optimizer": {
+      "enabled": true,
+      "runs": 200
+    },
+    "evmVersion": "cancun",
+    "outputSelection": {
+      "*": {
+        "*": [
+          "abi",
+          "evm.bytecode.object",
+          "evm.deployedBytecode.object"
+        ]
+      }
+    }
+  },
+  "directWillPayTxs": {
+    "A": "0xaa8e975a8884f526656bee2380d886253b1791e91c653e52b10bd12ec7887f3c",
+    "C": "0xf7f090f465fc0eac2eeccb99bca57caa523a4c3446352cbde5a231e2da78c229"
+  },
+  "note": "Lanes fixture that breaks the kit SPONSOR_POLICY_NOTES on purpose (no identity check, clock reads, external call, hot slots, no gas cap). Never funded as a payer."
+}

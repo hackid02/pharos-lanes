@@ -3,6 +3,8 @@ import { encodeWillPay, decodeWillPay, CTX_TUPLE } from './sponsor.js';
 import { footprint, Footprint } from './footprint.js';
 import { recentSponsoredTxs, writeEvidence, WriteEvidence, HISTORY_LOOKBACK_BLOCKS } from './history.js';
 import { analyze, Report } from './analyze.js';
+import { traceWillPay, NONDETERMINISTIC } from './trace.js';
+import { traceEvidence } from './audit.js';
 
 export const SPONSOR_REGISTRY = '0x6971878D08a820dCd2ac83a879752788aDE4F6C5';
 
@@ -51,7 +53,7 @@ export interface PreflightInput {
   payerData?: string;
   /** Leave undefined to use the recommended ceil(estimate × 1.2). */
   gasLimit?: bigint;
-  /** Leave undefined to use max(eth_gasPrice, baseFee + tip), like the starter kit. */
+  /** Leave undefined to use 2 × baseFee + tip (the kit uses eth_gasPrice, which over-reserves quota ~10× on Atlantic). */
   maxFeePerGas?: bigint;
   priorityFee?: bigint;
   /** Other senders to test parallel safety against. */
@@ -59,6 +61,8 @@ export interface PreflightInput {
   /** Recent real sponsored txs to use as write evidence (0 = off). */
   history?: number;
   txEvidence?: string[];
+  /** Trace willPay locally (policy rules + exact write set). Default true. */
+  trace?: boolean;
 }
 
 export interface PreflightResult {
@@ -144,12 +148,20 @@ export async function preflight(p: JsonRpcProvider, input: PreflightInput): Prom
   // 4. Fee plan
   const gasPrice = BigInt(await p.send('eth_gasPrice', []));
   const baseFee = block.baseFeePerGas ?? gasPrice;
-  const floor = gasPrice > baseFee + tip ? gasPrice : baseFee + tip;
-  const maxFeePerGas = input.maxFeePerGas ?? floor;
+  // Quota is reserved at gasLimit × maxFeePerGas, but the fee charged is gasUsed × (baseFee + tip).
+  // The kit signs at max(eth_gasPrice, baseFee + tip) = 10 gwei on Atlantic, 10× the 1 gwei base fee, so every
+  // call reserves ~10× the quota it ends up costing. Default to 2 × baseFee + tip instead (headroom for one
+  // base-fee doubling); measured on-chain: same fee, 5× less quota (evidence/send-guarded.md).
+  const efficient = 2n * baseFee + tip;
+  const maxFeePerGas = input.maxFeePerGas ?? efficient;
   if (maxFeePerGas < baseFee + tip)
     add({ id: 'fee-floor', status: 'fail', title: 'Fee floor', detail: `maxFeePerGas ${formatUnits(maxFeePerGas, 'gwei')} gwei < baseFee ${formatUnits(baseFee, 'gwei')} gwei`, fix: `Use at least ${formatUnits(baseFee + tip, 'gwei')} gwei.` });
   else
     add({ id: 'fee-floor', status: 'pass', title: 'Fee floor', detail: `maxFeePerGas ${formatUnits(maxFeePerGas, 'gwei')} gwei ≥ baseFee ${formatUnits(baseFee, 'gwei')} gwei` });
+  if (maxFeePerGas > 4n * (baseFee + tip)) {
+    const x = Number((maxFeePerGas * 10n) / (baseFee + tip)) / 10;
+    add({ id: 'fee-reserve', status: 'warn', title: 'Quota per call', detail: `maxFeePerGas is ${x}× baseFee + tip: quota is reserved at gasLimit × maxFeePerGas but the fee is gasUsed × ${formatUnits(baseFee + tip, 'gwei')} gwei, so each call burns ~${Math.round(x)}× the quota it costs${maxFeePerGas === gasPrice ? ' (eth_gasPrice is not the fee on Atlantic)' : ''}`, fix: `Sign with maxFeePerGas ${formatUnits(efficient, 'gwei')} gwei (2 × baseFee + tip): same fee, ${Math.round(Number((maxFeePerGas * 10n) / efficient) / 10)}× more calls per budget.` });
+  }
 
   // 5. Registry: pending exit, gas-price cap, water level
   const reg = async (fn: string, args: unknown[] = []) =>
@@ -279,6 +291,21 @@ export async function preflight(p: JsonRpcProvider, input: PreflightInput): Prom
     const fps: Footprint[] = [await footprint(p, sender, opts)];
     for (const peer of input.peers ?? []) fps.push(await footprint(p, peer, opts));
     const evidence: WriteEvidence[] = [];
+    // Local opcode trace of the sender's willPay: kit policy rules + the exact write set.
+    if (input.trace !== false) {
+      try {
+        const t = await traceWillPay(p, { sponsor, sender, data: encodeWillPay(ctx), gasPrice: maxFeePerGas });
+        if (!t.matchesNode) add({ id: 'policy', status: 'info', title: 'Sponsor policy', detail: 'local willPay trace diverged from the node: policy rules not checked' });
+        else {
+          evidence.push(traceEvidence(t));
+          const nd = [...new Set(t.nondeterministic.filter(o => NONDETERMINISTIC[o.op] === 'fail').map(o => o.op))];
+          const ext = [...new Set(t.externalCalls.filter(c => c.from === sponsor.toLowerCase() && c.op !== 'DELEGATECALL' && !c.precompile && c.to !== sponsor.toLowerCase()).map(c => c.to))];
+          add(nd.length || ext.length
+            ? { id: 'policy', status: 'warn', title: 'Sponsor policy', detail: `willPay ${[nd.length ? `reads ${nd.join('/')}` : '', ext.length ? `calls ${ext.length} other contract(s)` : ''].filter(Boolean).join(' and ')}: nondeterministic, the decision at execution can differ from this preview`, fix: 'Run `pharos-lanes audit` and prefer a sponsor that passes it.' }
+            : { id: 'policy', status: 'pass', title: 'Sponsor policy', detail: `willPay trace: deterministic, no external calls, ${t.writes.length} SSTORE / ${t.reads.length} SLOAD (${t.steps} opcodes, matches the node)` });
+        }
+      } catch (e) { add({ id: 'policy', status: 'info', title: 'Sponsor policy', detail: `local willPay trace failed: ${errText(e)}` }); }
+    }
     for (const h of input.txEvidence ?? []) { try { const e = await writeEvidence(p, h); if (e) evidence.push(e); } catch { /* skip */ } }
     const n = input.history ?? 3;
     if (n > 0) {

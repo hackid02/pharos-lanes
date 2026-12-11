@@ -163,7 +163,20 @@ test('maxFeePerGas below base fee → BLOCK', async () => {
 });
 
 test('low quota headroom (< 3 calls) → WARN', async () => {
-  const r = await run({ budget: 2n * 91431n * parseUnits('10', 'gwei') });
+  const r = await run({ budget: 2n * 91431n * parseUnits('2', 'gwei') });
   assert.equal(check(r, 'quota').status, 'warn');
   assert.equal(r.verdict, 'WARN');
+});
+
+test('default fee plan is 2 × baseFee: no over-reserve warning', async () => {
+  const r = await run();
+  assert.equal(r.plan.maxFeePerGas, parseUnits('2', 'gwei').toString());
+  assert.equal(check(r, 'fee-reserve'), undefined);
+});
+
+test('signing at eth_gasPrice (10× baseFee) → WARN: each call burns ~10× the quota it costs', async () => {
+  const r = await run({}, { maxFeePerGas: parseUnits('10', 'gwei') });
+  assert.equal(check(r, 'fee-reserve').status, 'warn');
+  assert.match(check(r, 'fee-reserve').detail, /10× baseFee/);
+  assert.match(check(r, 'fee-reserve').fix, /5× more calls/);
 });
