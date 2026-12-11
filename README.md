@@ -34,7 +34,7 @@ The same library in your browser against the public RPC, with one-click samples.
 | Initial snapshots + fee-attribution write-up | [snapshot-initial.json](evidence/snapshot-initial.json), [snapshot-final.json](evidence/snapshot-final.json), [attribution.md](evidence/attribution.md) | `npx pharos-lanes attribute <tx>` |
 | **Practical usefulness** | 7 commands covering the whole loop: audit a sponsor → preflight → guarded send → attribute → watch the pool. `npx`, no clone. Library + CI gate + browser Inspector | [Try it in 60 seconds](#try-it-in-60-seconds) |
 | **Independent reproducibility** | One command re-derives every result from chain state: tests, 13 claims, 3 checks, 5 audits, 3 preflights, watch | `npm run reproduce` → 14/14 ([last run](evidence/reproduce.md)) |
-| Tests | 36 offline tests, incl. 6 **contract tests** that compile `contracts/*.sol` and run them through `audit` on an in-memory EVM | `npm test` · [CI](.github/workflows/ci.yml) also runs `verify` on-chain |
+| Tests | **Foundry**: 21 Solidity tests (3 fuzz × 512 runs: any two senders conflict on HotSlot, never on Sharded; gas-cap boundary) + 5 **fork tests on live Atlantic** (deployed bytecode = source, live write sets, FaucetSponsor's clock dependence). **JS**: 36 tests, incl. 6 that run the contracts through `audit` on an in-memory EVM | `forge test` · `npm run test:fork` · `npm test` · [CI](.github/workflows/ci.yml) runs all + `verify` + `reproduce` |
 | No secrets | Keys only derive addresses (`--env`); nothing in the repo; Inspector never asks for keys | `git grep -i private_key` → names only |
 
 ## Try it in 60 seconds
@@ -201,6 +201,22 @@ runway under 24 h, and senders out of quota. `--interval 30 --json` streams NDJS
 [RuleBreakerSponsor](contracts/RuleBreakerSponsor.sol) ([0x0D46…6cCD](https://atlantic.pharosscan.xyz/address/0x0D46093dbE0a8DD278e4109c771449EAb04F6cCD), verified)
 breaks every rule on purpose, so each `audit` check has a live failing case. None of the three fixtures is funded as a
 payer: they are only ever called directly. Deploy your own copies with `node scripts/deploy-fixtures.cjs .env`.
+
+## Foundry on Atlantic
+
+`forge test` runs the Solidity tests in [test/foundry](test/foundry). They use `vm.record` / `vm.accesses` to get
+`willPay`'s write set, which is exactly the set of slots that joins a sponsored tx's write set on Pharos.
+
+Forking Atlantic doesn't work out of the box: Foundry pins state with EIP-1898 `{"blockHash": …}` params, and the
+Atlantic RPC rejects them (`PARAM_VERIFY_ERROR: failed to parse block hash or number`).
+[`scripts/fork-proxy.mjs`](scripts/fork-proxy.mjs) is a zero-dependency local proxy that rewrites them to block
+numbers, so `forge test --fork-url` and `anvil --fork-url` work against Atlantic. Any team can use it:
+
+```bash
+node scripts/fork-proxy.mjs 8546 &     # → http://127.0.0.1:8546
+forge test --match-contract Fork --fork-url http://127.0.0.1:8546 --fork-block-number $(cast block-number --rpc-url https://atlantic.dplabs-internal.com)
+npm run test:fork                      # the same, in one command
+```
 
 ## Use it as a gate
 

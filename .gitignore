@@ -11,3 +11,7 @@ node_modules/
 dist/
 *.env
 web/app.js
+
+# foundry
+out/
+cache/

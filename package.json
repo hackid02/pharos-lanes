@@ -22,7 +22,9 @@
     "snapshot": "node scripts/snapshot.cjs",
     "boundaries": "node scripts/boundaries.mjs",
     "build:web": "esbuild web/src/main.js --bundle --format=esm --minify --target=es2020 --legal-comments=none --outfile=web/app.js",
-    "reproduce": "node scripts/reproduce.mjs"
+    "reproduce": "node scripts/reproduce.mjs",
+    "test:forge": "forge test",
+    "test:fork": "node scripts/test-fork.mjs"
   },
   "keywords": [
     "pharos",

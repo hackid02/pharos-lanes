@@ -15,6 +15,22 @@ jobs:
       - run: npm ci
       - run: npm test          # tsc + 36 offline tests incl. contract tests on an in-memory EVM (no network)
       - run: npm run build:web # the browser bundle must build from the same library source
+  foundry:
+    # Solidity tests for the sponsor fixtures (fuzzed write sets, caps, clock, external calls),
+    # then fork tests against live Atlantic through scripts/fork-proxy.mjs (EIP-1898 → block numbers).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.10.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: forge test -vv
+      - run: node scripts/test-fork.mjs
   verify-on-chain:
     # Re-derives every committed claim in evidence/claims.json from live Atlantic state.
     runs-on: ubuntu-latest
