@@ -14,6 +14,7 @@ import { traceWillPay } from './trace.js';
 import { encodeWillPay } from './sponsor.js';
 import { guardedSend, SendResult } from './send.js';
 import { watchOnce, formatSnapshot, WatchSnapshot } from './watch.js';
+import { quotaEdge, formatEdge, edgeMarkdown } from './edge.js';
 
 const DEFAULTS = {
   rpc: 'https://atlantic.dplabs-internal.com',
@@ -46,6 +47,10 @@ Usage:
   pharos-lanes watch --sponsor <addr> [--senders <list>] Pool monitor: locked balance vs water level, cap, pending exit, pause,
       burn rate + runway measured from chain history, recent activity, per-sender quota.
       --interval <s> to keep polling (NDJSON with --json); --once is the default. Exit: 0 ok, 3 warn, 4 alert.
+  pharos-lanes edge --sender <addr|A> [options]        Exact policy edges with free eth_calls: the largest gasLimit willPay
+      approves (and +1, declined), and a reserve EXACTLY equal to the remaining budget (approved)
+      vs 1 wei more (declined), all pinned to one block. Prints calls left at the recommended plan.
+      Exit: 0 edges behave as the rule says, 7 otherwise.
   pharos-lanes verify [claims.json]                    Re-check every committed claim against the chain
       (default: evidence/claims.json). Exit: 0 all hold, 6 any mismatch.
 
@@ -277,7 +282,7 @@ async function main() {
     },
   });
   const cmd = positionals[0];
-  if (values.help || !['check', 'preflight', 'attribute', 'verify', 'audit', 'send', 'watch'].includes(cmd)) { console.log(HELP); process.exit(values.help ? 0 : 1); }
+  if (values.help || !['check', 'preflight', 'attribute', 'verify', 'audit', 'send', 'watch', 'edge'].includes(cmd)) { console.log(HELP); process.exit(values.help ? 0 : 1); }
 
   const env = loadEnv(values.env!);
   const p = new LanesProvider(values.rpc ?? process.env.PHAROS_RPC_URL ?? DEFAULTS.rpc);
@@ -372,6 +377,32 @@ async function main() {
     else if (values.md) console.log(auditMarkdown(r, labels));
     else printAudit(r, labels);
     process.exit(r.verdict === 'FAIL' ? 4 : r.verdict === 'WARN' ? 3 : 0);
+  }
+
+  if (cmd === 'edge') {
+    if (!values.sender) throw new Error('--sender is required');
+    const [sender] = resolveSenders(values.sender, env);
+    const label = values.sender.startsWith('0x') ? undefined : values.sender.toUpperCase();
+    const blk = await p.getBlock('latest');
+    const baseFee = blk?.baseFeePerGas ?? 1_000_000_000n;
+    const maxFeePerGas = values['max-fee'] ? parseUnits(values['max-fee'], 'gwei') : 2n * baseFee;
+    let gasLimit = values.gas ? BigInt(values.gas) : 0n;
+    if (!gasLimit) {
+      try {
+        const est = BigInt(await p.send('eth_estimateGas', [{ from: sender, to: values.target, data: values.data, value: '0x0', maxFeePerGas: '0x' + maxFeePerGas.toString(16), maxPriorityFeePerGas: '0x0', payer: values.sponsor, payerData: values['payer-data'] ?? '0x', gas: '0x493e0' }, 'latest']));
+        gasLimit = (est * 12000n + 9999n) / 10000n;
+      } catch { gasLimit = 150_000n; }
+    }
+    if (!values.json && !values.md) console.error(`Probing policy edges for ${short(sender)} → sponsor ${short(values.sponsor!)} (free eth_calls, block ${blk?.number})…`);
+    const r = await quotaEdge(p, {
+      sender, sponsor: values.sponsor!, target: values.target!, data: values.data!,
+      value: values.value ? BigInt(values.value) : 0n, payerData: values['payer-data'], block: blk?.number,
+      plan: { gasLimit, maxFeePerGas },
+    });
+    if (values.json) console.log(JSON.stringify(r, null, 2));
+    else if (values.md) console.log(edgeMarkdown(r, label));
+    else console.log(formatEdge(r, label));
+    process.exit(r.ok ? 0 : 7);
   }
 
   if (cmd === 'preflight') {

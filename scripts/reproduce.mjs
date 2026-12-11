@@ -43,6 +43,8 @@ const steps = [
   ['preflight A', 'GO or WARN: A can be sponsored now', ['preflight', '--sender', A, '--peers', B, '--history', '0'], [0, 3], /Verdict: (✅ GO|⚠️  WARN)/],
   ['preflight C', 'BLOCK: zero quota, sponsor declines, C would pay', ['preflight', '--sender', C, '--history', '0'], [4], /Sponsor decision\s+willPay → false/],
   ['preflight A @ 10 gwei', 'WARN fee-reserve: eth_gasPrice burns ~10× the quota it costs', ['preflight', '--sender', A, '--max-fee', '10', '--history', '0'], [3], /Quota per call/],
+  ['edge A', 'exact edges: gasLimit 300000 approved / 300001 declined; reserve == budget approved, more declined', ['edge', '--sender', A], [0], /✅ Rule: approve iff gasLimit ≤ 300000 and gasLimit × maxFeePerGas ≤ remaining budget/],
+  ['edge C', 'no edge: C has zero budget, willPay declines everything', ['edge', '--sender', C], [0], /InsufficientBudget/],
   ['watch ChallengeSponsor', 'registry health readable (locked, water level, runway)', ['watch', '--sponsor', S.ChallengeSponsor], [0, 3, 4], /water ~/],
 ];
 if (envFile) {

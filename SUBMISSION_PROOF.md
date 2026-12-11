@@ -9,7 +9,7 @@
 - **Repo**: https://github.com/hackid02/pharos-lanes · commit: *(final hash recorded at submission)*
 - **Package**: [`pharos-lanes` on npm](https://www.npmjs.com/package/pharos-lanes): `npx pharos-lanes audit | preflight | send | check | watch | attribute | verify`
 - **Live inspector**: https://hackid02.github.io/pharos-lanes/ (the same library in the browser, read-only)
-- **One-command proof check**: `npx pharos-lanes verify evidence/claims.json` re-derives every on-chain claim below from chain state (13/13 hold; CI runs it on every push). `npm run reproduce` re-derives **everything** (tests, claims, checks, audits, preflights): 14/14, [evidence/reproduce.md](evidence/reproduce.md)
+- **One-command proof check**: `npx pharos-lanes verify evidence/claims.json` re-derives every on-chain claim below from chain state (13/13 hold; CI runs it on every push). `npm run reproduce` re-derives **everything** (tests, claims, checks, audits, preflights, edges): 16/16, [evidence/reproduce.md](evidence/reproduce.md)
 - **Environment**: Pharos Atlantic testnet, chain ID `688689`, public RPC `https://atlantic.dplabs-internal.com`
 
 ## Summary
@@ -222,6 +222,32 @@ twice, with the same call and only `maxFeePerGas` changed. Both outcomes matched
 
 Same fee, 5× less quota: a 0.02 PROS budget covers ~37 calls at 10 gwei and ~187 at 2 gwei.
 
+## Additional read-only evidence: exact quota edges and the kit guard (v0.5.0)
+
+Nothing below was sent. Every row is an `eth_call` at a pinned block.
+
+**Exact quota edges (Category B: quota accounting).** `pharos-lanes edge` calls ChallengeSponsor's `willPay` as the
+sender, with `checkPayment` giving the reason:
+
+| Sender | Edge | gasLimit × maxFeePerGas = reserve | willPay |
+|---|---|---|---|
+| A, B | gas cap | 300000 × 1 wei | ✅ true |
+| A, B | gas cap + 1 | 300001 × 1 wei | ⛔ false (`GasLimitTooHigh`) |
+| B | reserve = remaining budget | 296875 × 31.88288 gwei = 9465230000000000 wei | ✅ true |
+| B | reserve = remaining budget **+ 1 wei** | 194899 × 48.564795099 gwei = 9465230000000001 wei | ⛔ false (`InsufficientBudget`) |
+| A | reserve = remaining budget | 256000 × 69.758890625 gwei = 17858276000000000 wei | ✅ true |
+| C | any | (zero budget) | ⛔ false (`InsufficientBudget`) |
+
+This pins the quota rule exactly: **approve iff gasLimit ≤ 300000 and gasLimit × maxFeePerGas ≤ remaining**, with
+equality approved. Reports: [edge-a.md](evidence/edge-a.md), [edge-b.md](evidence/edge-b.md), [edge-c.md](evidence/edge-c.md).
+`npm run reproduce` re-runs `edge` for A and C.
+
+**The kit's Track 2 guard vs `pharos-lanes/kit` ([kit-guard-compare.md](evidence/kit-guard-compare.md)).** The two
+guards were given the same inputs on the live chain. The kit guard refuses every ChallengeSponsor call with
+`SPONSORED_ESTIMATE_FAILED`, because it estimates without the sponsor's gas ceiling. The Lanes drop-in approves A and
+B, and refuses `run(0)` (target revert) and C (declined) with the specific reason. The kit's own Track 3 agent loop
+runs unchanged on the drop-in, with only its import line changed.
+
 ## Fee attribution method
 
 For every boundary transaction we report, independently of shared vault balance noise:
@@ -245,7 +271,7 @@ the fee charged is `gasUsed × 1 gwei`. The gap is quota consumed but not spent.
 ```bash
 git clone https://github.com/hackid02/pharos-lanes && cd pharos-lanes
 npm ci && npm test                 # build + 36 offline tests (incl. 6 contract tests on an in-memory EVM)
-npm run reproduce                  # ≈5 min: tests + 13 claims + checks + 5 audits + preflights + watch → 14/14
+npm run reproduce                  # ≈5 min: tests + 13 claims + checks + 5 audits + preflights + edges + watch → 16/16
 npx pharos-lanes verify evidence/claims.json                          # every on-chain claim in this file, re-derived (exit 0)
 npx pharos-lanes attribute 0xb82510ae5c6e4a8b609fb119d13e499004ddb166cdd673b95ad0412bca4ad33c,0x6ddfe86fa1a07c03c9615e0b7971e9c108f1c7d206aea39a3cb6da7a69b6d7d8,0x83685dae613c58f0046c4ff926331729b37f764c7ab2f55d25e6a98a4ace808d
 cp .env.example .env               # reviewer fills PRIVATE_KEY_A/B/C (only used to derive addresses)

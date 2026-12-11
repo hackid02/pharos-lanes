@@ -180,3 +180,55 @@ test('signing at eth_gasPrice (10× baseFee) → WARN: each call burns ~10× the
   assert.match(check(r, 'fee-reserve').detail, /10× baseFee/);
   assert.match(check(r, 'fee-reserve').fix, /5× more calls/);
 });
+
+// ---- pharos-lanes/kit: drop-in for the starter kit's SponsoredPreflightGuard ----
+import { SponsoredPreflightGuard } from '../dist/kit.js';
+import { Wallet } from 'ethers';
+const wallet = new Wallet('0x' + '42'.repeat(32));
+const KIT_CONFIG = { network: { chainId: 688689 }, contracts: {} };
+const guard = (o, opts) => new SponsoredPreflightGuard(fakeProvider(o), KIT_CONFIG, opts);
+const tx = { payer: SPONSOR, to: TARGET, data: RUN1, value: 0n };
+
+test('kit guard: healthy call → approved, signed 0x53 with the kit result shape', async () => {
+  const r = await guard().validateAndSign(wallet, tx);
+  assert.equal(r.approved, true, JSON.stringify(r.reason));
+  assert.ok(r.signed.raw.startsWith('0x53'));
+  assert.equal(r.signed.sender, wallet.address);
+  assert.equal(r.gasPlan.gasLimit, 91431n);
+  assert.equal(r.gasPlan.maxFeePerGas, parseUnits('2', 'gwei'), '2 × baseFee, not eth_gasPrice');
+  assert.equal(r.gasPlan.upfrontReserveWei, 91431n * parseUnits('2', 'gwei'));
+  assert.equal(r.lanes.verdict, 'GO');
+});
+
+test('kit guard: sponsor declines → SPONSOR_DECLINED with the reason (kit guard only says SPONSORED_ESTIMATE_FAILED)', async () => {
+  const r = await guard({ willPay: false, decision: 9 }).validateAndSign(wallet, tx);
+  assert.equal(r.approved, false);
+  assert.equal(r.reason, 'SPONSOR_DECLINED');
+  assert.equal(r.savedSenderGas, true);
+  assert.match(r.detail, /InsufficientBudget/);
+});
+
+test('kit guard: target revert → SPONSORED_SIMULATION_FAILED, savedQuotaBurn', async () => {
+  const r = await guard({ targetRevert: '0xaf458c07' }).validateAndSign(wallet, tx);
+  assert.equal(r.reason, 'SPONSORED_SIMULATION_FAILED');
+  assert.equal(r.savedQuotaBurn, true);
+  assert.match(r.detail, /ZeroInput/);
+});
+
+test('kit guard: not activated → SENDER_NOT_ACTIVATED with remediation (kit reason code)', async () => {
+  const r = await guard({ nonce: 0, balance: 0n }).validateAndSign(wallet, tx);
+  assert.equal(r.reason, 'SENDER_NOT_ACTIVATED');
+  assert.ok(r.remediation);
+});
+
+test('kit guard: kit options kept — maxAllowedGasLimit and minPoolWatermarkWei', async () => {
+  assert.equal((await guard({}, { maxAllowedGasLimit: 50_000 }).validateAndSign(wallet, tx)).reason, 'GAS_LIMIT_EXCEEDS_POLICY_CAP');
+  assert.equal((await guard({}, { minPoolWatermarkWei: parseEther('1000') }).validateAndSign(wallet, tx)).reason, 'SPONSOR_POOL_BELOW_WATERMARK');
+});
+
+test('kit guard: strict refuses on WARN (eth_gasPrice fee over-reserves quota)', async () => {
+  const r = await guard({}, { strict: true, maxFeePerGas: parseUnits('10', 'gwei') }).validateAndSign(wallet, tx);
+  assert.equal(r.approved, false);
+  assert.equal(r.reason, 'FEE_OVER_RESERVES_QUOTA');
+  assert.equal((await guard({}, { maxFeePerGas: parseUnits('10', 'gwei') }).validateAndSign(wallet, tx)).approved, true, 'non-strict: warn only');
+});

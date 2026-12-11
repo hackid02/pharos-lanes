@@ -1,23 +1,36 @@
 {
   "name": "pharos-lanes",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Sponsor-policy audit (opcode trace of willPay), preflight, guarded send, parallel-safety, pool monitor, fee attribution and proof verification for Pharos sponsored (0x53) transactions.",
   "type": "module",
   "bin": {
     "pharos-lanes": "dist/cli.js"
   },
   "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./kit": {
+      "types": "./dist/kit.d.ts",
+      "default": "./dist/kit.js"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist",
     "contracts",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "skills"
   ],
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/cli.ts",
     "probe": "node scripts/decline-probe.cjs",
-    "test": "tsc && node --test test/analyze.test.mjs test/preflight.test.mjs test/attribute.test.mjs test/contracts.test.mjs",
+    "test": "tsc && node --test test/analyze.test.mjs test/preflight.test.mjs test/attribute.test.mjs test/contracts.test.mjs test/edge.test.mjs",
     "prepublishOnly": "npm test",
     "snapshot": "node scripts/snapshot.cjs",
     "boundaries": "node scripts/boundaries.mjs",

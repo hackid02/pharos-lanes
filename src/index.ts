@@ -23,3 +23,5 @@ export type { SponsoredTxFields } from './tx53.js';
 export { watchOnce, formatSnapshot } from './watch.js';
 export type { WatchInput, WatchSnapshot, Level } from './watch.js';
 export type { AuditInput, AuditResult, AuditCheck, AuditStatus } from './audit.js';
+export { quotaEdge, formatEdge, edgeMarkdown } from './edge.js';
+export type { EdgeInput, EdgeProbe, EdgeResult } from './edge.js';
