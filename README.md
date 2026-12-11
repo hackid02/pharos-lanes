@@ -21,6 +21,14 @@ The same library in your browser against the public RPC, with one-click samples.
 
 [![Lanes Inspector: a serialized sponsor, with a shared written slot crossing every sender's lane](docs/inspector-serialized.png)](https://hackid02.github.io/pharos-lanes/)
 
+<details><summary>More screenshots: policy audit, who paid</summary>
+
+![Policy audit of FaucetSponsor: FAIL on Deterministic, it reads TIMESTAMP and writes a different value a day later](docs/inspector-audit.png)
+
+![Who paid: five boundary txs, two declined with the sender paying](docs/inspector-who-paid.png)
+
+</details>
+
 > Build Gasless on Pharos, **Track 2 (preflight tool / SDK)**. Proof: [SUBMISSION_PROOF.md](SUBMISSION_PROOF.md).
 
 ## For reviewers: criteria → evidence

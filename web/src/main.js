@@ -1,7 +1,8 @@
-// Lanes Inspector — the pharos-lanes library, bundled for the browser. Read-only: no keys, nothing is sent.
+// Lanes Inspector: the pharos-lanes library, bundled for the browser. Read-only: no keys, nothing is sent.
 import { getAddress, parseUnits, formatUnits, formatEther } from 'ethers';
 import {
   LanesProvider, preflight, footprint, writeEvidence, recentSponsoredTxs, analyze, attribute, verifyClaims,
+  audit, watchOnce, traceWillPay, traceEvidence, encodeWillPay,
 } from '../../src/index.ts';
 import claimsFile from '../../evidence/claims.json';
 
@@ -13,6 +14,9 @@ const ADDR = {
   challenge: '0xfa219F1493D5ee63cEbC266327E40F0A299D431B',
   faucet: '0x0873E89858D3B08da1B7Bd63a8846a12FfdB1356',
   hotslot: '0x0d53E57c39b9b7E38CA1FbFb8a9528Cba7EC90fA',
+  sharded: '0x7776Ae8a16DF6cFA8B97Bc30909a88a0eE1d92a3',
+  rulebreaker: '0x0D46093dbE0a8DD278e4109c771449EAb04F6cCD',
+  registry: '0x6971878D08a820dCd2ac83a879752788aDE4F6C5',
   app: '0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983',
   A: '0x53F494772e05f3E967ca8d739f6395D76cD43B3A',
   B: '0x2B5fEfBbF8CE839b615252FDfC51A2644ed23eC4',
@@ -20,7 +24,8 @@ const ADDR = {
 };
 const LABEL = new Map([
   [ADDR.A, 'A'], [ADDR.B, 'B'], [ADDR.C, 'C'],
-  [ADDR.challenge, 'ChallengeSponsor'], [ADDR.faucet, 'FaucetSponsor'], [ADDR.hotslot, 'HotSlotSponsor'], [ADDR.app, 'ReferenceApp'],
+  [ADDR.challenge, 'ChallengeSponsor'], [ADDR.faucet, 'FaucetSponsor'], [ADDR.hotslot, 'HotSlotSponsor'],
+  [ADDR.sharded, 'ShardedSponsor'], [ADDR.rulebreaker, 'RuleBreakerSponsor'], [ADDR.registry, 'SponsorRegistry'], [ADDR.app, 'ReferenceApp'],
 ]);
 const RUN1 = '0xa444f5e9' + '0'.repeat(63) + '1';
 const RUN0 = '0xa444f5e9' + '0'.repeat(64);
@@ -32,244 +37,419 @@ const TX = {
   aDirect: '0x08ef0c0025abd1c3b49e422c37407298ae0d2507b0fe75cee2bb343a31cb9d31',
   hotA: '0x7aef4f20dbb49167216291488388e042e65a210f5a368a5efecfada10b5ba26d',
   hotC: '0xecce05b664ae6c5430b16546cc6b9eab1d59ff05c949cdea77f5ded9ba5f7e92',
-  warm1: '0x60764e4a1c677856afc7f3247fcd23839dbf09a2e9217de723fbf5f6e682368b',
-  warm2: '0x2e1d2a6e537ca521f6c299e0cae38f2c57fa3cac9469698b5818cecf86c0f1e4',
+  shA: '0x99f21234f9664d535ea9cebe90fd46fb4a8bf828007dff25e8907b6fb6bb10d9',
+  shC: '0xe01a5b879275604f4eb82234bb74ab0e4c28004c3b98a2603aca0b0d3efab3a3',
+  send10: '0xb1460e3d1cc1900b7fbbaa8a920d812a7d35b7054339276e4c9bbd539a7a95b2',
+  send2: '0x2bd413f58d9170860dec53aff007502a4b88c265d4630295dbbf47553b51c880',
 };
+const ABC = [ADDR.A, ADDR.B, ADDR.C].join(', ');
+const AC = [ADDR.A, ADDR.C].join(', ');
 
 const SAMPLES = {
   lanes: {
-    challenge: { sponsor: ADDR.challenge, senders: [ADDR.A, ADDR.B, ADDR.C].join(', '), tx: [TX.bControl, TX.aRevert].join(', '), history: 0 },
-    hotslot: { sponsor: ADDR.hotslot, senders: [ADDR.A, ADDR.C].join(', '), tx: [TX.hotA, TX.hotC].join(', '), history: 0 },
-    faucet: { sponsor: ADDR.faucet, senders: [ADDR.A, ADDR.B, ADDR.C].join(', '), tx: [TX.warm1, TX.warm2].join(', '), history: 0 },
+    hotslot: { sponsor: ADDR.hotslot, senders: AC, tx: [TX.hotA, TX.hotC].join(', '), history: 0 },
+    sharded: { sponsor: ADDR.sharded, senders: AC, tx: [TX.shA, TX.shC].join(', '), history: 0 },
+    challenge: { sponsor: ADDR.challenge, senders: ABC, tx: [TX.bControl, TX.aRevert].join(', '), history: 0 },
+  },
+  audit: {
+    faucet: { sponsor: ADDR.faucet, senders: AC },
+    challenge: { sponsor: ADDR.challenge, senders: ABC },
+    rulebreaker: { sponsor: ADDR.rulebreaker, senders: AC },
+    sharded: { sponsor: ADDR.sharded, senders: AC },
   },
   preflight: {
     go: { sender: ADDR.A, sponsor: ADDR.challenge, target: ADDR.app, data: RUN1, gas: '', maxFee: '', peers: '' },
     declined: { sender: ADDR.C, sponsor: ADDR.challenge, target: ADDR.app, data: RUN1, gas: '', maxFee: '', peers: '' },
-    revert: { sender: ADDR.A, sponsor: ADDR.challenge, target: ADDR.app, data: RUN0, gas: '150000', maxFee: '10', peers: '' },
+    revert: { sender: ADDR.A, sponsor: ADDR.challenge, target: ADDR.app, data: RUN0, gas: '150000', maxFee: '', peers: '' },
+    gasprice: { sender: ADDR.A, sponsor: ADDR.challenge, target: ADDR.app, data: RUN1, gas: '', maxFee: '10', peers: '' },
     cap: { sender: ADDR.A, sponsor: ADDR.challenge, target: ADDR.app, data: RUN1, gas: '', maxFee: '25', peers: '' },
-    bloat: { sender: ADDR.A, sponsor: ADDR.challenge, target: ADDR.app, data: RUN1, gas: '300000', maxFee: '', peers: '' },
   },
   attribute: {
     all: { tx: [TX.cDeclined, TX.aTamper, TX.bControl, TX.aRevert, TX.aDirect].join('\n') },
     declined: { tx: TX.cDeclined },
-    revert: { tx: TX.aRevert },
+    fees: { tx: [TX.send10, TX.send2].join('\n') },
+  },
+  watch: {
+    challenge: { sponsor: ADDR.challenge, senders: ABC },
+    faucet: { sponsor: ADDR.faucet, senders: '' },
   },
 };
 
 // ---------- helpers ----------
 const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = a => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
+const label = a => { try { return LABEL.get(getAddress(a)); } catch { return undefined; } };
 const name = a => { try { const g = getAddress(a); return LABEL.get(g) ? `${LABEL.get(g)} ${short(g)}` : short(g); } catch { return a; } };
 const slotShort = k => {
   const [a, s] = k.split(':');
-  const sl = /^0x0{60,}/.test(s) ? '0x…' + s.replace(/^0x0+/, '') : `${s.slice(0, 8)}…${s.slice(-4)}`;
-  return { contract: a, slot: sl === '0x…' ? '0x…0' : sl };
+  const n = BigInt(s);
+  return { contract: a, slot: n < 1n << 64n ? `slot ${n}` : `${s.slice(0, 8)}…${s.slice(-4)}` };
 };
 const list = v => v.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
 const addrs = v => list(v).map(a => getAddress(a));
 const txLink = h => `<a class="mono" href="${EXPLORER}/tx/${h}" target="_blank" rel="noopener">${short(h)}</a>`;
-const pros = w => `${formatEther(BigInt(w))} PROS`;
+const addrLink = a => `<a class="mono" href="${EXPLORER}/address/${a}" target="_blank" rel="noopener">${esc(name(a))}</a>`;
+const pros = w => `${trimNum(formatEther(BigInt(w)))} PROS`;
+const trimNum = s => { const [i, f = ''] = String(s).split('.'); const t = f.slice(0, 9).replace(/0+$/, ''); return t ? `${i}.${t}` : i; };
 const errMsg = e => e?.shortMessage || e?.error?.message || e?.message || String(e);
+const plural = (n, one, many = one + 's') => `${n} ${new Intl.PluralRules('en').select(n) === 'one' ? one : many}`;
 
 function fill(form, vals) { for (const [k, v] of Object.entries(vals)) { const el = form.elements[k]; if (el) el.value = v; } }
-function busy(btn, statusEl, on, text = '') { btn.disabled = on; statusEl.textContent = text; }
 
-function verdictBox(kind, badge, text) {
-  return `<div class="verdict v-${kind}"><span class="badge">${esc(badge)}</span><p>${text}</p></div>`;
+function verdictBox(kind, badge, text, sub = '') {
+  return `<div class="verdict v-${kind} enter"><span class="badge">${esc(badge)}</span><p>${text}${sub ? `<span class="sub">${sub}</span>` : ''}</p></div>`;
+}
+function cliLine(cmd) {
+  return `<div class="cli"><span class="txt">${esc(cmd)}</span><button class="btn sm copy" type="button" data-copy-text="${esc(cmd)}">Copy</button></div>`;
+}
+function card(title, meta, body) {
+  return `<section class="card"><header><h3>${title}</h3>${meta ? `<span class="meta">${meta}</span>` : ''}</header>${body}</section>`;
 }
 
-// ---------- tabs ----------
-const tabs = [...document.querySelectorAll('.tabs button')];
+/** Step log: shows what is being read from the chain while a tool runs, then one summary line. */
+function runLog(sel) {
+  const el = $(sel);
+  el.innerHTML = '';
+  const t0 = performance.now();
+  const secs = () => `${((performance.now() - t0) / 1000).toFixed(1)} s`;
+  let cur = null, steps = 0;
+  return {
+    step(msg) {
+      if (cur) cur.className = 'done';
+      cur = document.createElement('div');
+      cur.className = 'on';
+      cur.innerHTML = `<span>${esc(msg)}</span><span class="t">${secs()}</span>`;
+      el.append(cur);
+      steps++;
+    },
+    done(msg) { el.innerHTML = `<div class="done"><span>${esc(msg ?? `Done · ${plural(steps, 'step')}`)}</span><span class="t">${secs()}</span></div>`; },
+    clear() { el.innerHTML = ''; },
+  };
+}
+
+/** Wire a form: status text (tests wait for it to clear), button lock, error box. */
+function tool(id, run) {
+  const f = $(`#f-${id}`);
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const btn = $('button[type=submit]', f), st = $(`#s-${id}`), out = $(`#o-${id}`);
+    const log = runLog(`#l-${id}`);
+    btn.disabled = true; st.textContent = 'Running…'; out.innerHTML = '';
+    try { out.innerHTML = await run(f, log); log.done(); }
+    catch (e) { log.clear(); out.innerHTML = verdictBox('warn', 'ERROR', esc(errMsg(e))); }
+    finally { st.textContent = ''; btn.disabled = false; }
+  });
+}
+
+// ---------- theme, copy, tabs ----------
+$('#theme').addEventListener('click', () => {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const cur = document.documentElement.dataset.theme ?? (dark ? 'dark' : 'light');
+  const next = cur === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('lanes-theme', next); } catch { /* private mode */ }
+});
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-copy],[data-copy-text]');
+  if (!b) return;
+  const text = b.dataset.copyText ?? $(b.dataset.copy).textContent.trim();
+  try { await navigator.clipboard.writeText(text); b.dataset.done = ''; b.textContent = 'Copied'; setTimeout(() => { delete b.dataset.done; b.textContent = 'Copy'; }, 1400); } catch { /* no clipboard */ }
+});
+
+const tabs = $$('.tabs button');
 function show(tab) {
   tabs.forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-  document.querySelectorAll('.panel').forEach(pn => { pn.hidden = pn.dataset.panel !== tab; });
+  $$('.panel').forEach(pn => { pn.hidden = pn.dataset.panel !== tab; });
   try { history.replaceState(null, '', `#${tab}`); } catch { /* ignore */ }
 }
 tabs.forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
+tabs.forEach((b, i) => b.addEventListener('keydown', ev => {
+  const d = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0;
+  if (!d) return;
+  const n = tabs[(i + d + tabs.length) % tabs.length];
+  n.focus(); show(n.dataset.tab);
+}));
+$$('[data-go]').forEach(a => a.addEventListener('click', () => show(a.dataset.go)));
 const initial = location.hash.slice(1);
 if (tabs.some(b => b.dataset.tab === initial)) show(initial);
 
 // ---------- network status ----------
+let lastBlock = 0;
 async function ping() {
   const net = $('#net');
   try {
     const n = await p.getBlockNumber();
     net.className = 'net live';
-    $('#net-text').innerHTML = `<span class="hide-sm">Atlantic · </span>block ${n.toLocaleString('en-US')}`;
+    const txt = $('#net-text');
+    if (n !== lastBlock) {
+      txt.innerHTML = `<span class="hide-sm">Atlantic · </span><span class="tick">#${n.toLocaleString('en-US')}</span>`;
+      if (lastBlock) { const t = $('.tick', txt); t.classList.add('flash'); requestAnimationFrame(() => requestAnimationFrame(() => t.classList.remove('flash'))); }
+      lastBlock = n;
+    }
   } catch {
     net.className = 'net down';
     $('#net-text').textContent = 'RPC unreachable';
   }
 }
-ping(); setInterval(ping, 12000);
+ping(); setInterval(ping, 6000);
 
 // ---------- lane diagram ----------
-function laneSvg(report, sponsor) {
-  const fps = report.senders;
-  const slots = report.slots;
-  const shared = slots.filter(s => s.scope === 'shared');
-  const own = new Map(fps.map(f => [f.sender, slots.filter(s => s.scope === 'per-sender' && s.senders.includes(f.sender))]));
-  const maxOwn = Math.max(1, ...[...own.values()].map(v => v.length));
-  const W = 900, LABEL_W = 150, LANE_H = 58, GAP = 12, TOP = 54, CHIP_W = 150;
-  const ownW = Math.min(maxOwn, 2) * (CHIP_W + 8) + 10;
-  const pillarX0 = LABEL_W + 14 + ownW + 30;
-  const pillarW = Math.max(110, Math.min(170, (W - pillarX0 - 20) / Math.max(1, shared.length) - 14));
-  const H = TOP + fps.length * (LANE_H + GAP) + 26;
-  const laneY = i => TOP + i * (LANE_H + GAP);
-  const color = acc => acc === 'written' ? 'var(--bad)' : acc === 'read-only' ? 'var(--ro)' : acc === 'inferred-written' ? 'var(--ok)' : 'var(--warn)';
-  const out = [];
-  out.push(`<svg class="lanes-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Lane diagram: each sender's storage footprint in sponsor ${esc(sponsor)}">`);
-  out.push(`<text x="${LABEL_W + 14}" y="22" font-size="12" fill="var(--muted)" font-weight="600">EACH SENDER'S OWN SLOTS</text>`);
-  if (shared.length) out.push(`<text x="${pillarX0}" y="22" font-size="12" fill="var(--muted)" font-weight="600">SHARED SLOTS (CROSS EVERY LANE THAT TOUCHES THEM)</text>`);
+const ACCESS_COLOR = { written: 'var(--bad)', 'read-only': 'var(--ro)', 'inferred-written': 'var(--ok)', unverified: 'var(--warn)' };
 
-  fps.forEach((f, i) => {
-    const y = laneY(i);
-    out.push(`<rect x="${LABEL_W}" y="${y}" width="${W - LABEL_W - 6}" height="${LANE_H}" rx="10" fill="var(--lane)" stroke="var(--border)"/>`);
-    const lbl = LABEL.get(f.sender);
-    out.push(`<text x="8" y="${y + 24}" font-size="${lbl ? 20 : 13}" font-weight="700" fill="var(--text)">${esc(lbl ?? short(f.sender))}</text>`);
-    out.push(`<text x="8" y="${y + 42}" font-size="11" fill="var(--muted)" font-family="var(--mono)">${esc(lbl ? short(f.sender) : '')}</text>`);
-    const ap = f.approved === null ? ['error', 'var(--warn)'] : f.approved ? ['approved', 'var(--ok)'] : ['declined', 'var(--bad)'];
-    out.push(`<text x="${lbl ? 40 : 8}" y="${y + (lbl ? 23 : 54)}" font-size="11" fill="${ap[1]}" font-weight="600">willPay ${ap[0]}</text>`);
-    (own.get(f.sender) ?? []).slice(0, 2).forEach((s, j) => {
-      const x = LABEL_W + 14 + j * (CHIP_W + 8);
-      const c = s.access === 'read-only' ? 'var(--ro)' : s.access === 'unverified' ? 'var(--warn)' : 'var(--ok)';
-      const { slot } = slotShort(s.slot);
-      out.push(`<rect x="${x}" y="${y + 12}" width="${CHIP_W}" height="${LANE_H - 24}" rx="7" fill="var(--surface)" stroke="${c}" stroke-width="1.5"/>`);
-      out.push(`<text x="${x + 10}" y="${y + 29}" font-size="11.5" font-family="var(--mono)" fill="var(--text)">${esc(slot)}</text>`);
-      out.push(`<text x="${x + 10}" y="${y + 42}" font-size="10" fill="${c}" font-weight="600">${esc(s.access === 'inferred-written' ? 'own · written (inferred)' : `own · ${s.access}`)}</text>`);
+/** Lanes model from an analyze() Report. */
+function modelFromReport(r) {
+  const own = f => r.slots.filter(s => s.scope === 'per-sender' && s.senders.includes(f.sender));
+  return {
+    lanes: r.senders.map(f => ({
+      id: f.sender, tag: label(f.sender) ?? short(f.sender), sub: label(f.sender) ? short(f.sender) : '',
+      state: f.approved === null ? 'error' : f.approved ? 'approved' : 'declined',
+      own: own(f).map(s => ({ text: slotShort(s.slot).slot, access: s.access })),
+    })),
+    shared: r.slots.filter(s => s.scope === 'shared').map(s => ({
+      text: slotShort(s.slot).slot, access: s.access, contract: slotShort(s.slot).contract,
+      lanes: r.senders.map((f, i) => (s.senders.includes(f.sender) ? i : -1)).filter(i => i >= 0),
+    })),
+  };
+}
+
+function laneSvg(m, { animate = false, W = 880 } = {}) {
+  const LABEL_W = 104, LANE_H = 52, GAP = 10, TOP = m.shared.length ? 30 : 8, CHIP_W = 132;
+  const maxOwn = Math.min(2, Math.max(1, ...m.lanes.map(l => l.own.length)));
+  const ownW = maxOwn * (CHIP_W + 8);
+  const sx0 = LABEL_W + 14 + ownW + 28;
+  const colW = Math.max(96, Math.min(132, (W - sx0 - 24) / Math.max(1, m.shared.length) - 16));
+  const H = TOP + m.lanes.length * (LANE_H + GAP) + (m.shared.length ? 30 : 4);
+  const y = i => TOP + i * (LANE_H + GAP);
+  const hot = m.shared.some(s => s.access === 'written');
+  const o = [];
+  o.push(`<svg class="lanes-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(hot ? 'Lanes merge at a shared written slot: serialized' : 'Every lane stays separate: parallel-safe')}">`);
+  o.push(`<defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="var(--bad)" fill-opacity="0.12"/><line x1="0" y1="0" x2="0" y2="7" stroke="var(--bad)" stroke-opacity="0.45" stroke-width="2"/></pattern></defs>`);
+
+  m.lanes.forEach((l, i) => {
+    const yy = y(i), mid = yy + LANE_H / 2;
+    o.push(`<rect x="${LABEL_W}" y="${yy}" width="${W - LABEL_W - 2}" height="${LANE_H}" rx="10" fill="var(--lane)" stroke="var(--line)"/>`);
+    o.push(`<line x1="${LABEL_W + 14 + ownW + 6}" y1="${mid}" x2="${W - 14}" y2="${mid}" stroke="var(--lane-mark)" stroke-width="2" stroke-dasharray="12 10" stroke-linecap="round"/>`);
+    o.push(`<text x="2" y="${yy + 23}" font-size="${l.tag.length > 3 ? 13 : 19}" font-weight="600" fill="var(--text)" letter-spacing="-0.02em">${esc(l.tag)}</text>`);
+    const sc = l.state === 'approved' ? 'var(--ok)' : l.state === 'declined' ? 'var(--bad)' : 'var(--warn)';
+    o.push(`<circle cx="${l.tag.length > 3 ? 6 : 30}" cy="${yy + (l.tag.length > 3 ? 38 : 17)}" r="3.5" fill="${sc}"/>`);
+    if (l.tag.length <= 3) o.push(`<text x="38" y="${yy + 21}" font-size="11" fill="${sc}" font-weight="500">${esc(l.state)}</text>`);
+    o.push(`<text class="mono" x="2" y="${yy + 41}" font-size="10.5" fill="var(--text-3)" ${l.tag.length > 3 ? 'dx="10"' : ''}>${esc(l.sub || (l.tag.length > 3 ? l.state : ''))}</text>`);
+    l.own.slice(0, 2).forEach((s, j) => {
+      const x = LABEL_W + 12 + j * (CHIP_W + 8);
+      const c = ACCESS_COLOR[s.access] === 'var(--bad)' ? 'var(--ok)' : ACCESS_COLOR[s.access];
+      o.push(`<rect x="${x}" y="${yy + 9}" width="${CHIP_W}" height="${LANE_H - 18}" rx="7" fill="var(--surface)" stroke="${c}" stroke-opacity="0.7"/>`);
+      o.push(`<rect x="${x}" y="${yy + 9}" width="3" height="${LANE_H - 18}" rx="1.5" fill="${c}"/>`);
+      o.push(`<text class="mono" x="${x + 11}" y="${yy + 24}" font-size="11" fill="var(--text)">${esc(s.text)}</text>`);
+      o.push(`<text x="${x + 11}" y="${yy + 36}" font-size="9.5" fill="var(--text-3)">${esc(s.access === 'inferred-written' ? 'own · written (inferred)' : `own · ${s.access}`)}</text>`);
     });
-    const extra = (own.get(f.sender) ?? []).length - 2;
-    if (extra > 0) out.push(`<text x="${LABEL_W + 14 + ownW - 6}" y="${y + 33}" font-size="11" fill="var(--muted)">+${extra}</text>`);
+    if (l.own.length > 2) o.push(`<text x="${LABEL_W + 14 + ownW}" y="${yy + 30}" font-size="11" fill="var(--text-3)">+${l.own.length - 2}</text>`);
   });
 
-  shared.forEach((s, k) => {
-    const idx = fps.map((f, i) => (s.senders.includes(f.sender) ? i : -1)).filter(i => i >= 0);
-    if (!idx.length) return;
-    const x = pillarX0 + k * (pillarW + 14);
-    const y0 = laneY(Math.min(...idx)) - 6, y1 = laneY(Math.max(...idx)) + LANE_H + 6;
-    const c = color(s.access);
-    const hot = s.access === 'written';
-    out.push(`<rect x="${x}" y="${y0}" width="${pillarW}" height="${y1 - y0}" rx="9" fill="${c}" fill-opacity="${hot ? 0.16 : 0.08}" stroke="${c}" stroke-width="${hot ? 2.5 : 1.5}" ${hot ? '' : 'stroke-dasharray="5 4"'}/>`);
-    const { contract, slot } = slotShort(s.slot);
-    out.push(`<text x="${x + pillarW / 2}" y="${y0 - 8 < 30 ? 40 : y0 - 8}" text-anchor="middle" font-size="11.5" font-family="var(--mono)" fill="var(--text)">${esc(slot)}</text>`);
-    idx.forEach(i => out.push(`<circle cx="${x + pillarW / 2}" cy="${laneY(i) + LANE_H / 2}" r="6" fill="${c}"/>`));
-    const tag = hot ? 'WRITTEN · lanes merge' : s.access === 'read-only' ? 'read-only · safe' : s.access === 'unverified' ? 'unproven' : s.access;
-    out.push(`<text x="${x + pillarW / 2}" y="${y1 + 16}" text-anchor="middle" font-size="11" font-weight="700" fill="${c}">${esc(tag)}</text>`);
-    if (contract.toLowerCase() !== sponsor.toLowerCase())
-      out.push(`<text x="${x + pillarW / 2}" y="${y1 + 28}" text-anchor="middle" font-size="9.5" fill="var(--muted)">${esc(name(contract))}</text>`);
+  m.shared.forEach((s, k) => {
+    if (!s.lanes.length) return;
+    const x = sx0 + k * (colW + 16);
+    const y0 = y(Math.min(...s.lanes)) - 5, y1 = y(Math.max(...s.lanes)) + LANE_H + 5;
+    const c = ACCESS_COLOR[s.access];
+    const w = s.access === 'written';
+    o.push(`<rect class="${w && animate ? 'gate-hot' : ''}" x="${x}" y="${y0}" width="${colW}" height="${y1 - y0}" rx="9" fill="${w ? 'url(#hatch)' : c}" fill-opacity="${w ? 1 : 0.07}" stroke="${c}" stroke-width="${w ? 2 : 1.25}" ${w ? '' : 'stroke-dasharray="5 4"'}/>`);
+    o.push(`<text class="mono" x="${x + colW / 2}" y="${Math.max(14, y0 - 9)}" text-anchor="middle" font-size="11" fill="var(--text)">${esc(s.text)}</text>`);
+    s.lanes.forEach(i => o.push(`<circle cx="${x + colW / 2}" cy="${y(i) + LANE_H / 2}" r="5" fill="${c}" stroke="var(--surface)" stroke-width="2"/>`));
+    o.push(`<text x="${x + colW / 2}" y="${y1 + 17}" text-anchor="middle" font-size="11" font-weight="600" fill="${c}">${esc(w ? 'written · one queue' : s.access === 'read-only' ? 'read-only · safe' : s.access === 'unverified' ? 'not proven' : s.access)}</text>`);
   });
-  out.push('</svg>');
-  return out.join('');
+
+  if (animate) {
+    const x0 = LABEL_W + 14 + ownW + 6, run = W - 26 - x0, dur = hot ? 4.8 : 2.4;
+    m.lanes.forEach((l, i) => {
+      const d = hot ? (i * dur) / m.lanes.length : i * 0.06;
+      o.push(`<circle class="pulse" cx="${x0}" cy="${y(i) + LANE_H / 2}" r="5" fill="var(--beam)" style="--run:${run}px;--dur:${dur}s;--d:${d.toFixed(2)}s"/>`);
+    });
+  }
+  o.push('</svg>');
+  return o.join('');
 }
 
 function legend() {
   return `<div class="legend">
-    <span><i style="background:var(--ok)"></i>own slot, written (fine: only this sender)</span>
-    <span><i style="background:var(--ro)"></i>shared, proven read-only (fine)</span>
-    <span><i style="background:var(--bad)"></i>shared and written (every tx through the sponsor serializes)</span>
+    <span><i style="background:var(--ok)"></i>own slot: only this sender writes it</span>
+    <span><i style="background:var(--ro)"></i>shared, proven read-only</span>
+    <span><i style="background:var(--bad)"></i>shared and written: every tx waits in one queue</span>
     <span><i style="background:var(--warn)"></i>not proven either way</span></div>`;
 }
+
+// ---------- hero demo ----------
+const DEMO = {
+  hot: {
+    name: 'HotSlotSponsor', addr: ADDR.hotslot, stat: ['bad', 'SERIALIZED'],
+    text: 'Every approval writes slot 0, totalSponsored. Four senders, one queue.',
+    model: {
+      lanes: ['A', 'B', 'C', 'D'].map((t, i) => ({ tag: t, sub: '', state: 'approved', own: [{ text: `usedBy[${t}]`, access: 'written' }] })),
+      shared: [{ text: 'slot 0', access: 'written', lanes: [0, 1, 2, 3] }],
+    },
+  },
+  sharded: {
+    name: 'ShardedSponsor', addr: ADDR.sharded, stat: ['ok', 'PARALLEL-SAFE'],
+    text: 'Each approval writes only usedBySender[sender] and emits an event. Four txs side by side.',
+    model: {
+      lanes: ['A', 'B', 'C', 'D'].map((t, i) => ({ tag: t, sub: '', state: 'approved', own: [{ text: `usedBy[${t}]`, access: 'written' }] })),
+      shared: [],
+    },
+  },
+};
+let demoTimer = null, demoMode = 'hot';
+function renderDemo(mode) {
+  demoMode = mode;
+  const d = DEMO[mode];
+  $('#demo-svg').innerHTML = laneSvg(d.model, { animate: true, W: 620 });
+  $('#demo-name').textContent = d.name;
+  $('#demo-addr').textContent = short(d.addr);
+  $('#demo-text').textContent = d.text;
+  const st = $('#demo-stat');
+  st.className = `stat ${d.stat[0]}`; st.textContent = d.stat[1];
+  $$('[data-demo]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.demo === mode)));
+}
+$$('[data-demo]').forEach(b => b.addEventListener('click', () => { clearInterval(demoTimer); demoTimer = null; renderDemo(b.dataset.demo); }));
+renderDemo('hot');
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  demoTimer = setInterval(() => { if (document.visibilityState === 'visible') renderDemo(demoMode === 'hot' ? 'sharded' : 'hot'); }, 7200);
+}
+
+// ---------- parallel safety ----------
+const LANES_VERDICT = {
+  'parallel-safe': ['ok', 'PARALLEL-SAFE', 'No written slot is shared. These senders\' sponsored txs execute in separate lanes.'],
+  'serialized': ['bad', 'SERIALIZED', 'A slot written on every approval is shared by every sender, so every tx through this sponsor waits in one queue. Fix: a per-sender mapping, events for metering, or buckets.'],
+  'at-risk': ['warn', 'AT RISK', 'Senders share slots with no read-only proof yet. Add evidence txs to decide.'],
+};
 
 function slotTable(r) {
   const rows = r.slots.slice().sort((a, b) => (a.scope === b.scope ? 0 : a.scope === 'shared' ? -1 : 1)).map(s => {
     const { contract, slot } = slotShort(s.slot);
     const pill = s.access === 'written' && s.scope === 'shared' ? 'written' : s.access === 'read-only' ? 'ro' : s.access === 'unverified' ? 'unv' : 'own';
     const who = s.scope === 'shared' ? 'all checked senders' : s.senders.map(name).join(', ');
-    return `<tr><td class="mono">${esc(name(contract))}</td><td class="mono" title="${esc(s.slot)}">${esc(slot)}</td><td>${esc(s.where.join(' + '))}</td><td>${esc(s.scope)}</td><td><span class="pill ${pill}">${esc(s.access)}</span></td><td>${esc(who)}</td></tr>`;
+    return `<tr><td>${esc(name(contract))}</td><td class="mono" title="${esc(s.slot)}">${esc(slot)}</td><td>${esc(s.where.join(' + '))}</td><td>${esc(s.scope)}</td><td><span class="pill ${pill}">${esc(s.access)}</span></td><td>${esc(who)}</td></tr>`;
   }).join('');
-  return `<div class="scroll"><table class="slots"><thead><tr><th>Contract</th><th>Slot</th><th>Touched by</th><th>Scope</th><th>Access</th><th>Senders</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="scroll"><table><thead><tr><th>Contract</th><th>Slot</th><th>Touched by</th><th>Scope</th><th>Access</th><th>Senders</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function evidenceNote(r) {
+  if (!r.evidence.length) return '<p class="note warn" style="padding:0 16px 14px">No write evidence: written vs read-only cannot be proven. Add mined sponsored tx hashes.</p>';
+  const tr = r.evidence.filter(e => e.kind === 'trace'), tx = r.evidence.filter(e => e.kind !== 'trace');
+  const parts = [];
+  if (tr.length) parts.push(`${plural(tr.length, 'willPay trace')} (exact SSTORE set, matches the node)`);
+  if (tx.length) parts.push(`real txs ${tx.map(e => `${txLink(e.tx)} (${e.written.length} written)`).join(', ')}, storage diffed N-1 → N`);
+  return `<p class="note" style="padding:0 16px 14px">Evidence: ${parts.join(' · ')}</p>`;
 }
 
-function evidenceList(r) {
-  if (!r.evidence.length) return '<p class="note warn">No write evidence: written vs read-only cannot be proven. Add mined sponsored tx hashes under Advanced.</p>';
-  return `<p class="note">Write evidence, storage diffed at block N-1 → N: ${r.evidence.map(e => `${txLink(e.tx)} (block ${e.block}: ${e.written.length} written, ${e.unchanged.length} unchanged)`).join(' · ')}</p>`;
-}
+tool('lanes', async (f, log) => {
+  const sponsor = getAddress(f.sponsor.value.trim());
+  const senders = addrs(f.senders.value);
+  if (!senders.length) throw new Error('add at least one sender');
+  const opts = {
+    sponsor, gasLimit: 150000n, maxFeePerGas: parseUnits('1', 'gwei'),
+    calls: [{ to: getAddress(f.target.value.trim() || ADDR.app), value: 0n, data: f.data.value.trim() || RUN1 }],
+  };
+  const fps = [];
+  for (const s of senders) { log.step(`eth_createAccessList: ${name(s)}'s willPay footprint`); fps.push(await footprint(p, s, opts)); }
+  const evidence = [];
+  for (const s of senders) {
+    log.step(`trace ${name(s)}'s willPay in a local EVM`);
+    try {
+      const nonce = BigInt(await p.getTransactionCount(s));
+      const t = await traceWillPay(p, { sponsor, sender: s, gasPrice: opts.maxFeePerGas, data: encodeWillPay({ sender: s, nonce, gasLimit: opts.gasLimit, maxFeePerGas: opts.maxFeePerGas, calls: opts.calls }) });
+      if (t.matchesNode) evidence.push(traceEvidence(t));
+    } catch { /* trace optional */ }
+  }
+  const explicit = list(f.tx.value);
+  for (const h of explicit) {
+    log.step(`storage N-1 → N around ${short(h)}`);
+    try { const e = await writeEvidence(p, h); if (e) evidence.push(e); } catch { /* replay failed: skipped */ }
+  }
+  const n = Number(f.history.value || 0);
+  if (n > 0) {
+    log.step('searching recent sponsor logs');
+    const cands = (await recentSponsoredTxs(p, sponsor, 20000, n * 4)).filter(h => !explicit.includes(h));
+    let ok = 0;
+    for (const h of cands) { if (ok >= n) break; try { const e = await writeEvidence(p, h); if (e) { evidence.push(e); ok++; } } catch { /* skip */ } }
+  }
+  const r = analyze(fps, evidence);
+  const [kind, badge, text] = LANES_VERDICT[r.verdict];
+  const cli = `npx pharos-lanes check --sponsor ${sponsor} --senders ${senders.join(',')}${explicit.length ? ` --tx ${explicit.join(',')}` : ''} --history ${n}`;
+  return verdictBox(kind, badge, text, `${esc(name(sponsor))} · ${plural(senders.length, 'sender')} · ${plural(r.slots.length, 'slot')}`) +
+    card(`Lanes · ${esc(name(sponsor))}`, `${plural(r.conflicts.length, 'conflict')}`, `<div class="body scroll"><div style="min-width:560px">${laneSvg(modelFromReport(r))}</div></div>${legend()}`) +
+    card('Slots', `${plural(r.evidence.length, 'evidence source')}`, `${slotTable(r)}${evidenceNote(r)}`) +
+    cliLine(cli);
+});
 
-const LANES_VERDICT = {
-  'parallel-safe': ['ok', 'PARALLEL-SAFE', 'Senders touch no shared written slot. Their sponsored txs can execute in separate lanes.'],
-  'serialized': ['bad', 'SERIALIZED', 'Senders share a slot that is <b>written</b> on every approval. Every tx through this sponsor waits in one queue, which removes Pharos\' parallelism. Fix: shard state by sender (mapping) or meter off-chain via events.'],
-  'at-risk': ['warn', 'AT RISK', 'Senders share slots with no read-only proof yet. Add write-evidence txs to decide.'],
+// ---------- audit ----------
+const RULE_TITLE = {
+  'trace-fidelity': 'Trace fidelity', identity: 'Identity', 'canonical-true': 'Canonical true', deterministic: 'Deterministic',
+  'external-calls': 'External calls', 'write-set': 'Write set', 'decline-writes': 'Decline writes', view: 'View', 'gas-cap': 'Gas cap', value: 'Value', events: 'Events',
 };
+const AUDIT_VERDICT = {
+  PASS: ['ok', 'PASS', 'willPay follows every rule in the kit\'s SPONSOR_POLICY_NOTES on the traced paths.'],
+  WARN: ['warn', 'WARN', 'No hard violation, but read the warnings before relying on this sponsor.'],
+  FAIL: ['bad', 'FAIL', 'willPay breaks at least one sponsor-policy rule.'],
+};
+const ICON = { pass: '✓', warn: '!', fail: '✕', info: 'i' };
 
-// ---------- parallel safety ----------
-$('#f-lanes').addEventListener('submit', async ev => {
-  ev.preventDefault();
-  const f = ev.target, btn = $('button[type=submit]', f), st = $('#s-lanes'), out = $('#o-lanes');
-  busy(btn, st, true, 'Reading footprints…'); out.innerHTML = '';
-  try {
-    const sponsor = getAddress(f.sponsor.value.trim());
-    const senders = addrs(f.senders.value);
-    if (!senders.length) throw new Error('add at least one sender');
-    const opts = {
-      sponsor, gasLimit: 150000n, maxFeePerGas: parseUnits('1', 'gwei'),
-      calls: [{ to: getAddress(f.target.value.trim() || ADDR.app), value: 0n, data: f.data.value.trim() || RUN1 }],
-    };
-    const fps = [];
-    for (const s of senders) { st.textContent = `Footprint ${name(s)}…`; fps.push(await footprint(p, s, opts)); }
-    const evidence = [];
-    const explicit = list(f.tx.value);
-    for (const h of explicit) {
-      st.textContent = `Diffing storage around ${short(h)}…`;
-      try { const e = await writeEvidence(p, h); if (e) evidence.push(e); } catch { /* skipped: replay failed */ }
-    }
-    const n = Number(f.history.value || 0);
-    if (n > 0) {
-      st.textContent = 'Searching recent sponsor logs…';
-      const cands = (await recentSponsoredTxs(p, sponsor, 20000, n * 4)).filter(h => !explicit.includes(h));
-      let ok = 0;
-      for (const h of cands) { if (ok >= n) break; try { const e = await writeEvidence(p, h); if (e) { evidence.push(e); ok++; } } catch { /* skip */ } }
-    }
-    const r = analyze(fps, evidence);
-    const [kind, badge, text] = LANES_VERDICT[r.verdict];
-    const cli = `npx pharos-lanes check --sponsor ${sponsor} --senders ${senders.join(',')}${explicit.length ? ` --tx ${explicit.join(',')}` : ''} --history ${n}`;
-    out.innerHTML = verdictBox(kind, badge, text) +
-      `<div class="card"><h3>Lanes · ${esc(name(sponsor))}</h3>${laneSvg(r, sponsor)}${legend()}</div>` +
-      `<div class="card"><h3>Slots</h3>${slotTable(r)}${evidenceList(r)}</div>` +
-      `<div class="cli">${esc(cli)}</div>`;
-    st.textContent = '';
-  } catch (e) { out.innerHTML = verdictBox('warn', 'ERROR', esc(errMsg(e))); st.textContent = ''; }
-  finally { btn.disabled = false; }
+function tally(items) {
+  const c = { pass: 0, warn: 0, fail: 0, info: 0 };
+  items.forEach(x => c[x.status]++);
+  const total = items.length || 1;
+  return `<div class="body"><div class="tally" role="img" aria-label="${c.pass} pass, ${c.warn} warn, ${c.fail} fail, ${c.info} info">${['fail', 'warn', 'pass', 'info'].filter(k => c[k]).map(k => `<i class="${k}" style="width:${(c[k] / total) * 100}%"></i>`).join('')}</div>
+    <div class="tally-legend"><span>${c.pass} pass</span><span>${c.warn} warn</span><span>${c.fail} fail</span><span>${c.info} info</span></div></div>`;
+}
+function checkList(items, titleOf, smallOf = () => '') {
+  return `<ul class="checks">${items.map(c => `<li class="${c.status}"><span class="ic ${c.status}" aria-label="${c.status}">${ICON[c.status]}</span>
+    <span class="t">${esc(titleOf(c))}${smallOf(c) ? `<small>${esc(smallOf(c))}</small>` : ''}</span>
+    <span class="d">${esc(c.detail)}${c.fix && (c.status === 'fail' || c.status === 'warn') ? `<span class="fix">${esc(c.fix)}</span>` : ''}</span></li>`).join('')}</ul>`;
+}
+
+tool('audit', async (f, log) => {
+  const sponsor = getAddress(f.sponsor.value.trim());
+  const senders = addrs(f.senders.value);
+  if (!senders.length) throw new Error('add at least one sender');
+  log.step(`tracing willPay for ${senders.map(name).join(', ')}, then spoof, gas-cap and value probes`);
+  const r = await audit(p, { sponsor, senders, calls: [{ to: ADDR.app, value: 0n, data: RUN1 }], gasLimit: 150000n, maxFeePerGas: parseUnits('1', 'gwei') });
+  const [kind, badge, text] = AUDIT_VERDICT[r.verdict];
+  const traces = `<div class="traces"><div class="h"><span>Sender</span><span>willPay</span><span>SSTORE</span><span>SLOAD</span><span>Opcodes</span><span>Node agrees</span></div>${r.traces.map(t => `<div>
+      <span class="who">${esc(label(t.sender) ?? short(t.sender))}</span><span class="${t.approved ? 'yes' : 'no'}">${t.approved ? 'approved' : 'declined'}</span>
+      <span>${t.writes.length}</span><span>${t.reads.length}</span><span>${t.steps.toLocaleString('en-US')}</span><span class="${t.matchesNode ? 'yes' : 'no'}">${t.matchesNode ? '✓ exact match' : '✕ diverged'}</span></div>`).join('')}</div>`;
+  const cli = `npx pharos-lanes audit --sponsor ${sponsor} --senders ${senders.join(',')}`;
+  return verdictBox(kind, badge, text, `${esc(name(sponsor))} · block ${r.block.toLocaleString('en-US')}`) +
+    card('Rules', 'from SPONSOR_POLICY_NOTES', tally(r.checks) + checkList(r.checks, c => RULE_TITLE[c.id] ?? c.id, c => c.rule)) +
+    card('willPay traces', 'local EVM, cross-checked with the node', traces) +
+    cliLine(cli);
 });
 
 // ---------- preflight ----------
-const ICON = { pass: '✓', warn: '!', fail: '✕', info: 'i' };
 const PF_VERDICT = {
   GO: ['ok', 'GO', 'Safe to sign and send.'],
   WARN: ['warn', 'WARN', 'Will likely work, but read the warnings first.'],
   BLOCK: ['bad', 'BLOCK', 'Do not send: it would be rejected, declined (the sender pays), or burn quota for nothing.'],
 };
-$('#f-preflight').addEventListener('submit', async ev => {
-  ev.preventDefault();
-  const f = ev.target, btn = $('button[type=submit]', f), st = $('#s-preflight'), out = $('#o-preflight');
-  busy(btn, st, true, 'Running 13 checks…'); out.innerHTML = '';
-  try {
-    const input = {
-      sender: getAddress(f.sender.value.trim()), sponsor: getAddress(f.sponsor.value.trim()), target: getAddress(f.target.value.trim()),
-      data: f.data.value.trim(), peers: addrs(f.peers.value), history: 0,
-      gasLimit: f.gas.value.trim() ? BigInt(f.gas.value.trim()) : undefined,
-      maxFeePerGas: f.maxFee.value.trim() ? parseUnits(f.maxFee.value.trim(), 'gwei') : undefined,
-    };
-    const r = await preflight(p, input);
-    const [kind, badge, text] = PF_VERDICT[r.verdict];
-    const checks = r.checks.map(c => `<li><span class="ic ${c.status}">${ICON[c.status]}</span><span class="t">${esc(c.title)}</span>
-      <span class="d">${esc(c.detail)}${c.fix && (c.status === 'fail' || c.status === 'warn') ? `<span class="fix">→ ${esc(c.fix)}</span>` : ''}</span></li>`).join('');
-    const pl = r.plan;
-    const cli = `npx pharos-lanes preflight --sender ${input.sender} --sponsor ${input.sponsor} --target ${input.target} --data ${input.data}` +
-      `${input.gasLimit ? ` --gas ${input.gasLimit}` : ''}${f.maxFee.value.trim() ? ` --max-fee ${f.maxFee.value.trim()}` : ''}${input.peers.length ? ` --peers ${input.peers.join(',')}` : ''} --history 0`;
-    out.innerHTML = verdictBox(kind, badge, `${text} <span class="muted">${esc(name(r.sender))} → ${esc(name(r.sponsor))} · block ${r.block}</span>`) +
-      `<div class="card"><h3>Checks</h3><ul class="checks">${checks}</ul></div>` +
-      `<div class="card"><h3>Signing plan</h3><div class="kv">
-        <div><b>gasLimit</b><span>${pl.gasLimit}</span></div>
-        <div><b>Recommended</b><span>${pl.recommendedGasLimit ?? '—'}</span></div>
-        <div><b>Estimate</b><span>${pl.estimatedGas ?? '—'}</span></div>
-        <div><b>maxFeePerGas</b><span>${formatUnits(BigInt(pl.maxFeePerGas), 'gwei')} gwei</span></div>
-        <div><b>Quota reserve</b><span>${pl.reservePros} PROS</span></div></div></div>` +
-      (r.lanes && r.lanes.senders.length > 1 ? `<div class="card"><h3>Parallel safety vs peers</h3>${laneSvg(r.lanes, r.sponsor)}${legend()}</div>` : '') +
-      `<div class="cli">${esc(cli)}</div>`;
-    st.textContent = '';
-  } catch (e) { out.innerHTML = verdictBox('warn', 'ERROR', esc(errMsg(e))); st.textContent = ''; }
-  finally { btn.disabled = false; }
+tool('preflight', async (f, log) => {
+  const input = {
+    sender: getAddress(f.sender.value.trim()), sponsor: getAddress(f.sponsor.value.trim()), target: getAddress(f.target.value.trim()),
+    data: f.data.value.trim(), peers: addrs(f.peers.value), history: 0,
+    gasLimit: f.gas.value.trim() ? BigInt(f.gas.value.trim()) : undefined,
+    maxFeePerGas: f.maxFee.value.trim() ? parseUnits(f.maxFee.value.trim(), 'gwei') : undefined,
+  };
+  log.step('registry, fee plan, sponsored estimate, willPay, target, node simulation, willPay trace');
+  const r = await preflight(p, input);
+  const [kind, badge, text] = PF_VERDICT[r.verdict];
+  const pl = r.plan;
+  const cli = `npx pharos-lanes preflight --sender ${input.sender} --sponsor ${input.sponsor} --target ${input.target} --data ${input.data}` +
+    `${input.gasLimit ? ` --gas ${input.gasLimit}` : ''}${f.maxFee.value.trim() ? ` --max-fee ${f.maxFee.value.trim()}` : ''}${input.peers.length ? ` --peers ${input.peers.join(',')}` : ''} --history 0`;
+  return verdictBox(kind, badge, text, `${esc(name(r.sender))} → ${esc(name(r.sponsor))} · block ${r.block.toLocaleString('en-US')}`) +
+    card('Checks', plural(r.checks.length, 'check'), tally(r.checks) + checkList(r.checks, c => c.title)) +
+    card('Signing plan', 'what send would sign', `<div class="kv">
+      <div><b>gasLimit</b><span>${pl.gasLimit}</span></div>
+      <div><b>Estimate</b><span>${pl.estimatedGas ?? 'n/a'}</span></div>
+      <div><b>maxFeePerGas</b><span>${formatUnits(BigInt(pl.maxFeePerGas), 'gwei')} gwei</span></div>
+      <div><b>Quota reserved</b><span>${trimNum(pl.reservePros)} PROS</span></div></div>`) +
+    (r.lanes && r.lanes.senders.length > 1 ? card('Parallel safety vs peers', '', `<div class="body scroll"><div style="min-width:560px">${laneSvg(modelFromReport(r.lanes))}</div></div>${legend()}`) : '') +
+    cliLine(cli);
 });
 
 // ---------- attribute ----------
@@ -283,78 +463,113 @@ const OUTCOME = {
 function attributionCard(a) {
   const [kind, badge, text] = OUTCOME[a.outcome];
   const senderPaid = a.feeBearer === 'sender', payerPaid = a.feeBearer === 'payer';
-  const unused = a.quota ? BigInt(a.reserveWei) - BigInt(a.feeWei) : null;
-  return `<div class="card">
-    <div class="verdict v-${kind}"><span class="badge">${esc(badge)}</span><p>${text} ${txLink(a.tx)} · block ${a.block} · type ${a.type} · status ${a.status}</p></div>
+  return `<div class="verdict v-${kind}"><span class="badge">${esc(badge)}</span><p>${text}<span class="sub">${txLink(a.tx)} · block ${a.block.toLocaleString('en-US')} · type ${a.type} · status ${a.status}</span></p></div>
+  <section class="card">
     <div class="paid">
-      <div class="party ${senderPaid ? 'paid-by' : ''}"><b>Sender${senderPaid ? ' · paid' : ''}</b><div class="who">${esc(name(a.sender))}</div>
+      <div class="party ${senderPaid ? 'paid-by' : ''}"><b>Sender${senderPaid ? ' · paid the fee' : ''}</b><div class="who">${esc(name(a.sender))}</div>
         <div class="amt">Δ ${pros(a.senderBalance.deltaWei)}</div></div>
-      <div class="arrow">⇄</div>
-      <div class="party ${payerPaid ? 'paid-by' : ''}"><b>${a.namedPayer ? 'Named payer' : 'Payer'}${payerPaid ? ' · paid' : ''}</b><div class="who">${a.namedPayer ? esc(name(a.namedPayer)) : 'none (not 0x53)'}</div>
+      <div class="arrow" aria-hidden="true">⇄</div>
+      <div class="party ${payerPaid ? 'paid-by' : ''}"><b>${a.namedPayer ? 'Named payer' : 'Payer'}${payerPaid ? ' · paid the fee' : ''}</b><div class="who">${a.namedPayer ? esc(name(a.namedPayer)) : 'none (not 0x53)'}</div>
         <div class="amt">${payerPaid ? pros(a.feeWei) : '0 PROS'}</div></div>
     </div>
     <div class="kv">
-      <div><b>Fee</b><span>${a.gasUsed} gas × ${formatUnits(BigInt(a.effectiveGasPrice), 'gwei')} gwei = ${pros(a.feeWei)}</span></div>
-      ${a.quota ? `<div><b>Sender quota Δ</b><span>${pros(a.quota.deltaWei)}</span></div>
-      <div><b>Reserve (gasLimit × maxFee)</b><span>${pros(a.reserveWei)}</span></div>
-      ${BigInt(a.quota.deltaWei) !== 0n ? `<div><b>Quota spent, not used</b><span>${pros(unused)}</span></div>` : ''}` : ''}
+      <div><b>Fee</b><span>${a.gasUsed} gas × ${formatUnits(BigInt(a.effectiveGasPrice), 'gwei')} gwei</span></div>
+      ${a.quota ? `<div><b>Quota spent</b><span>${pros(BigInt(a.quota.deltaWei) < 0n ? -BigInt(a.quota.deltaWei) : 0n)}</span></div>
+      <div><b>Reserve</b><span>${a.gasLimit} × ${formatUnits(BigInt(a.maxFeePerGas), 'gwei')} gwei</span></div>` : ''}
       <div><b>Sender nonce Δ</b><span>${a.senderNonceDelta}</span></div>
     </div>
-    <p class="note">${esc(a.explanation)}</p>
-    ${a.receiptPayerMisleading ? '<p class="note warn">⚠ The receipt\'s <code>payer</code> field names the sponsor, but the sender paid. Never attribute from that label alone.</p>' : ''}
-  </div>`;
+    <p class="note" style="padding:0 16px 14px">${esc(a.explanation)}</p>
+    ${a.receiptPayerMisleading ? '<p class="note warn" style="padding:0 16px 14px">The receipt\'s <code>payer</code> field names the sponsor, but the sender paid. Never attribute from that label alone.</p>' : ''}
+  </section>`;
 }
-$('#f-attribute').addEventListener('submit', async ev => {
-  ev.preventDefault();
-  const f = ev.target, btn = $('button[type=submit]', f), st = $('#s-attribute'), out = $('#o-attribute');
+tool('attribute', async (f, log) => {
   const hashes = list(f.tx.value);
-  busy(btn, st, true); out.innerHTML = '';
-  try {
-    for (const [i, h] of hashes.entries()) {
-      st.textContent = `Reading ${i + 1}/${hashes.length}…`;
-      try { out.insertAdjacentHTML('beforeend', attributionCard(await attribute(p, h))); }
-      catch (e) { out.insertAdjacentHTML('beforeend', verdictBox('warn', 'ERROR', `${esc(short(h))}: ${esc(errMsg(e))}`)); }
-    }
-    out.insertAdjacentHTML('beforeend', `<div class="cli">${esc(`npx pharos-lanes attribute ${hashes.join(',')}`)}</div>`);
-    st.textContent = '';
-  } finally { btn.disabled = false; }
+  let html = '';
+  for (const [i, h] of hashes.entries()) {
+    log.step(`${i + 1}/${hashes.length}: receipt, balances and quota at N-1 vs N for ${short(h)}`);
+    try { html += attributionCard(await attribute(p, h)); }
+    catch (e) { html += verdictBox('warn', 'ERROR', `${esc(short(h))}: ${esc(errMsg(e))}`); }
+  }
+  return html + cliLine(`npx pharos-lanes attribute ${hashes.join(',')}`);
+});
+
+// ---------- watch ----------
+const WATCH_VERDICT = { ok: ['ok', 'HEALTHY'], warn: ['warn', 'WARN'], alert: ['bad', 'ALERT'] };
+let watchTimer = null;
+function watchHtml(s) {
+  const r = s.registry, b = s.burn;
+  const [kind, badge] = WATCH_VERDICT[s.level];
+  const msg = s.level === 'ok' ? 'The pool can sponsor: above water level, no exit pending, cap set.' : s.alerts.map(a => esc(a.what)).join('<br>');
+  let gauge = '';
+  if (r) {
+    const locked = BigInt(r.lockedWei), water = BigInt(r.waterLevelWei);
+    const max = (locked > water ? locked : water) * 105n / 100n || 1n;
+    const pct = x => Number((x * 10000n) / max) / 100;
+    gauge = card('Locked balance vs water level', `cap ${formatUnits(BigInt(r.capWei), 'gwei')} gwei`, `<div class="gauge">
+      <div class="bar"><div class="fill ${locked < water ? 'low' : ''}" style="width:${pct(locked)}%"></div><div class="water" style="left:${pct(water)}%" data-label="water ~${trimNum(formatEther(water))}"></div></div>
+      <div class="scale"><span>0</span><span>locked ${trimNum(formatEther(locked))} PROS</span></div></div>
+      <div class="kv"><div><b>Headroom</b><span>${trimNum(formatEther(BigInt(r.headroomWei)))} PROS</span></div>
+      <div><b>Spent, last ${b ? b.windowBlocks : '?'} blocks</b><span>${b ? (BigInt(b.spentWei) >= 0n ? `${trimNum(formatEther(b.spentWei))} PROS` : 'top-up') : 'n/a'}</span></div>
+      <div><b>Runway</b><span>${b?.runwayHours != null ? `~${Math.round(b.runwayHours).toLocaleString('en-US')} h` : 'no burn measured'}</span></div>
+      <div><b>Txs with sponsor events</b><span>${b ? b.sponsoredTxs : 'n/a'}</span></div>
+      <div><b>Exit pending</b><span>${BigInt(r.exitAmountWei) > 0n ? `${trimNum(formatEther(r.exitAmountWei))} PROS` : 'no'}</span></div></div>`);
+  }
+  const maxQ = s.senders.reduce((m, x) => (BigInt(x.remainingWei) > m ? BigInt(x.remainingWei) : m), 0n) || 1n;
+  const quotas = s.senders.length ? card('Quota per sender', 'remainingBudgetWei', s.senders.map(x => {
+    const w = Number((BigInt(x.remainingWei) * 10000n) / maxQ) / 100;
+    return `<div class="quota"><span class="who">${esc(label(x.sender) ?? short(x.sender))}</span><span class="track"><i class="${x.calls === '0' ? 'low' : ''}" style="width:${w}%"></i></span><span>${trimNum(formatEther(x.remainingWei))} · ~${x.calls} calls</span></div>`;
+  }).join('')) : '';
+  return verdictBox(kind, badge, msg, `${esc(name(s.sponsor))} · block ${s.block.toLocaleString('en-US')} · ${new Date(s.at).toLocaleTimeString()}`) + gauge + quotas +
+    cliLine(`npx pharos-lanes watch --sponsor ${s.sponsor}${s.senders.length ? ` --senders ${s.senders.map(x => x.sender).join(',')}` : ''} --interval 30`);
+}
+tool('watch', async (f, log) => {
+  clearInterval(watchTimer); watchTimer = null;
+  const input = { sponsor: getAddress(f.sponsor.value.trim()), senders: f.senders.value.trim() ? addrs(f.senders.value) : [] };
+  log.step('SponsorRegistry now and 1000 blocks ago, sponsor logs, per-sender quota');
+  const s = await watchOnce(p, input);
+  if (f.auto.checked) watchTimer = setInterval(async () => { try { $('#o-watch').innerHTML = watchHtml(await watchOnce(p, input)); } catch { /* keep last */ } }, 30000);
+  return watchHtml(s);
 });
 
 // ---------- verify ----------
+$('#claims-count').textContent = `${plural(claimsFile.claims.length, 'claim')}, not checked yet`;
 $('#b-verify').addEventListener('click', async ev => {
   const btn = ev.currentTarget, st = $('#s-verify'), out = $('#o-verify');
   const claims = claimsFile.claims;
-  busy(btn, st, true); out.innerHTML = '';
+  const log = runLog('#l-verify');
+  btn.disabled = true; st.textContent = 'Running…'; out.innerHTML = '';
   try {
     let i = 0;
-    const rs = await verifyClaims(p, claims, c => { st.textContent = `Checking ${++i}/${claims.length}: ${c.id}…`; });
+    const rs = await verifyClaims(p, claims, c => log.step(`${++i}/${claims.length} ${c.id}`));
     const ok = rs.filter(r => r.ok).length;
     out.innerHTML = verdictBox(ok === rs.length ? 'ok' : 'bad', `${ok}/${rs.length}`, ok === rs.length
-      ? 'Every committed claim holds against the chain right now.'
-      : 'Some claims do not hold. See the details below.') +
-      rs.map(r => `<div class="card claim"><span class="ic ${r.ok ? 'pass' : 'fail'}">${r.ok ? '✓' : '✕'}</span><div>
-        <b>${esc(r.claim)}</b><div class="note">${esc(r.id)} · ${txLink(r.tx)}</div>
+      ? 'Every committed claim holds against the chain right now.' : 'Some claims do not hold. See the details below.') +
+      card('Claims', 'evidence/claims.json', rs.map(r => `<div class="claim"><span class="ic ${r.ok ? 'pass' : 'fail'}">${r.ok ? '✓' : '✕'}</span><div>
+        <b>${esc(r.claim)}</b><div class="id">${esc(r.id)} · ${txLink(r.tx)}</div>
         ${r.error ? `<p class="note warn">${esc(r.error)}</p>` : ''}
         <ul>${r.checks.map(c => `<li class="${c.ok ? '' : 'bad'}">${c.ok ? '✓' : '✕'} ${esc(c.what)}: ${esc(c.actual)}${c.ok ? '' : ` (expected ${esc(c.expected)})`}</li>`).join('')}</ul>
-      </div></div>`).join('') +
-      `<div class="cli">npx pharos-lanes verify evidence/claims.json</div>`;
-    st.textContent = '';
-  } catch (e) { out.innerHTML = verdictBox('warn', 'ERROR', esc(errMsg(e))); st.textContent = ''; }
-  finally { btn.disabled = false; }
+      </div></div>`).join('')) +
+      cliLine('npx pharos-lanes verify evidence/claims.json');
+    log.done(`Done · ${plural(claims.length, 'claim')} re-derived`);
+  } catch (e) { log.clear(); out.innerHTML = verdictBox('warn', 'ERROR', esc(errMsg(e))); }
+  finally { st.textContent = ''; btn.disabled = false; }
 });
 
 // ---------- samples ----------
-document.querySelectorAll('.samples').forEach(group => {
-  const tab = group.dataset.for;
+function runSample(tab, key) {
   const form = $(`#f-${tab}`);
-  group.addEventListener('click', ev => {
-    const b = ev.target.closest('button[data-sample]');
-    if (!b) return;
-    fill(form, SAMPLES[tab][b.dataset.sample]);
-    if (tab === 'lanes') form.querySelector('details').open = true;
-    form.requestSubmit();
-  });
-});
-fill($('#f-lanes'), SAMPLES.lanes.challenge);
+  fill(form, SAMPLES[tab][key]);
+  const adv = form.querySelector('details');
+  if (adv && (SAMPLES[tab][key].tx || SAMPLES[tab][key].history)) adv.open = true;
+  form.requestSubmit();
+}
+$$('.samples').forEach(group => group.addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-sample]');
+  if (b) runSample(group.dataset.for, b.dataset.sample);
+}));
+$$('[data-run]').forEach(b => b.addEventListener('click', () => { const [tab, key] = b.dataset.run.split(':'); show(tab); runSample(tab, key); }));
+fill($('#f-lanes'), SAMPLES.lanes.hotslot);
+fill($('#f-audit'), SAMPLES.audit.faucet);
 fill($('#f-preflight'), SAMPLES.preflight.go);
 fill($('#f-attribute'), SAMPLES.attribute.all);
+fill($('#f-watch'), SAMPLES.watch.challenge);
