@@ -246,6 +246,7 @@ function revealTab(cur, instant) {
 // Webfonts widen the tabs after the first layout: reveal the selected tab again once they arrive.
 document.fonts?.ready.then(() => revealTab(tabs.find(b => b.getAttribute('aria-selected') === 'true'), true));
 function show(tab, { instant = false } = {}) {
+  setTimeout(() => autoRun(tab));
   tabs.forEach(b => { const on = b.dataset.tab === tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
   revealTab(tabs.find(b => b.dataset.tab === tab), instant);
   $$('.panel').forEach(pn => { pn.hidden = pn.dataset.panel !== tab; });
@@ -303,8 +304,12 @@ function modelFromReport(r) {
   };
 }
 
-function laneSvg(m, { animate = false, W = 880 } = {}) {
-  const LABEL_W = 104, LANE_H = 52, GAP = 10, TOP = m.shared.length ? 30 : 8, CHIP_W = 132;
+// W is the real pixel width the map is shown at, so text renders at its stated size (10.5px minimum).
+// Under 480px the sender column drops the state word and the chips narrow.
+function laneSvg(m, { animate = false, W = 720 } = {}) {
+  const narrow = W < 480;
+  const longTag = m.lanes.some(l => l.tag.length > 3);
+  const LABEL_W = narrow ? (longTag ? 96 : 34) : 104, LANE_H = 52, GAP = 10, TOP = m.shared.length ? 30 : 8, CHIP_W = narrow ? (longTag ? 96 : 118) : 132;
   const maxOwn = Math.min(2, Math.max(1, ...m.lanes.map(l => l.own.length)));
   const ownW = maxOwn * (CHIP_W + 8);
   const sx0 = LABEL_W + 14 + ownW + 28;
@@ -322,16 +327,16 @@ function laneSvg(m, { animate = false, W = 880 } = {}) {
     o.push(`<line x1="${LABEL_W + 14 + ownW + 6}" y1="${mid}" x2="${W - 14}" y2="${mid}" stroke="var(--lane-mark)" stroke-width="2" stroke-dasharray="12 10" stroke-linecap="round"/>`);
     o.push(`<text x="2" y="${yy + 23}" font-size="${l.tag.length > 3 ? 13 : 19}" font-weight="600" fill="var(--text)" letter-spacing="-0.02em">${esc(l.tag)}</text>`);
     const sc = l.state === 'approved' ? 'var(--ok)' : l.state === 'declined' ? 'var(--bad)' : 'var(--warn)';
-    o.push(`<circle cx="${l.tag.length > 3 ? 6 : 30}" cy="${yy + (l.tag.length > 3 ? 38 : 17)}" r="3.5" fill="${sc}"/>`);
-    if (l.tag.length <= 3) o.push(`<text x="38" y="${yy + 21}" font-size="11" fill="${sc}" font-weight="500">${esc(l.state)}</text>`);
-    o.push(`<text class="mono" x="2" y="${yy + 41}" font-size="10.5" fill="var(--text-3)" ${l.tag.length > 3 ? 'dx="10"' : ''}>${esc(l.sub || (l.tag.length > 3 ? l.state : ''))}</text>`);
+    o.push(`<circle cx="${l.tag.length > 3 ? 6 : narrow ? 22 : 30}" cy="${yy + (l.tag.length > 3 ? 38 : 17)}" r="3.5" fill="${sc}"/>`);
+    if (l.tag.length <= 3 && !narrow) o.push(`<text x="38" y="${yy + 21}" font-size="11" fill="${sc}" font-weight="500">${esc(l.state)}</text>`);
+    if (!narrow || l.tag.length > 3) o.push(`<text class="mono" x="2" y="${yy + 41}" font-size="10.5" fill="var(--text-3)" ${l.tag.length > 3 ? 'dx="10"' : ''}>${esc(l.sub || (l.tag.length > 3 ? l.state : ''))}</text>`);
     l.own.slice(0, 2).forEach((s, j) => {
       const x = LABEL_W + 12 + j * (CHIP_W + 8);
       const c = ACCESS_COLOR[s.access] === 'var(--bad)' ? 'var(--ok)' : ACCESS_COLOR[s.access];
       o.push(`<rect x="${x}" y="${yy + 9}" width="${CHIP_W}" height="${LANE_H - 18}" rx="3" fill="var(--surface)" stroke="${c}" stroke-opacity="0.7"/>`);
       o.push(`<rect x="${x}" y="${yy + 9}" width="3" height="${LANE_H - 18}" rx="1" fill="${c}"/>`);
       o.push(`<text class="mono" x="${x + 11}" y="${yy + 24}" font-size="11" fill="var(--text)">${esc(s.text)}</text>`);
-      o.push(`<text x="${x + 11}" y="${yy + 36}" font-size="9.5" fill="var(--text-3)">${esc(s.access === 'inferred-written' ? 'own · written (inferred)' : `own · ${s.access}`)}</text>`);
+      o.push(`<text x="${x + 11}" y="${yy + 37}" font-size="10.5" fill="var(--text-3)">${esc(s.access === 'inferred-written' ? 'own · written (inferred)' : `own · ${s.access}`)}</text>`);
     });
     if (l.own.length > 2) o.push(`<text x="${LABEL_W + 14 + ownW}" y="${yy + 30}" font-size="11" fill="var(--text-3)">+${l.own.length - 2}</text>`);
   });
@@ -358,6 +363,9 @@ function laneSvg(m, { animate = false, W = 880 } = {}) {
   o.push('</svg>');
   return o.join('');
 }
+
+// Lane maps in results are drawn at the card's inner width (border 2px, body padding 32px).
+const mapW = el => { const w = (el?.clientWidth || 0) - 34; return w > 0 ? Math.max(330, Math.min(760, w)) : 720; };
 
 function legend() {
   return `<div class="legend">
@@ -386,11 +394,14 @@ const DEMO = {
     },
   },
 };
-let demoTimer = null, demoMode = 'hot';
+let demoTimer = null, demoMode = 'hot', demoW = 0;
+// .demo-body has 14px side padding; draw the figure at the width it is shown at.
+const demoWidth = () => Math.max(330, Math.min(640, Math.round(($('#demo-svg').clientWidth || 648) - 28)));
 function renderDemo(mode) {
   demoMode = mode;
   const d = DEMO[mode];
-  $('#demo-svg').innerHTML = laneSvg(d.model, { animate: true, W: 620 });
+  demoW = demoWidth();
+  $('#demo-svg').innerHTML = laneSvg(d.model, { animate: true, W: demoW });
   $('#demo-name').textContent = d.name;
   $('#demo-addr').textContent = short(d.addr);
   $('#demo-text').textContent = d.text;
@@ -400,6 +411,7 @@ function renderDemo(mode) {
 }
 $$('[data-demo]').forEach(b => b.addEventListener('click', () => { clearInterval(demoTimer); demoTimer = null; renderDemo(b.dataset.demo); }));
 renderDemo('hot');
+if ('ResizeObserver' in window) new ResizeObserver(() => { if (Math.abs(demoWidth() - demoW) > 8) renderDemo(demoMode); }).observe($('#demo-svg'));
 if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
   demoTimer = setInterval(() => { if (document.visibilityState === 'visible') renderDemo(demoMode === 'hot' ? 'sharded' : 'hot'); }, 7200);
 }
@@ -464,7 +476,7 @@ tool('lanes', async (f, log) => {
   const [kind, badge, text] = LANES_VERDICT[r.verdict];
   const cli = `npx pharos-lanes check --sponsor ${sponsor} --senders ${senders.join(',')}${explicit.length ? ` --tx ${explicit.join(',')}` : ''} --history ${n}`;
   return verdictBox(kind, badge, text, `${esc(name(sponsor))} · ${plural(senders.length, 'sender')} · ${plural(r.slots.length, 'slot')}`) +
-    card(`Lanes · ${esc(name(sponsor))}`, `${plural(r.conflicts.length, 'conflict')}`, `<div class="body scroll"><div style="min-width:560px">${laneSvg(modelFromReport(r))}</div></div>${legend()}`) +
+    card(`Lanes · ${esc(name(sponsor))}`, `${plural(r.conflicts.length, 'conflict')}`, `<div class="body scroll"><div class="map">${laneSvg(modelFromReport(r), { W: mapW($('#l-lanes')) })}</div></div>${legend()}`) +
     card('Slots', `${plural(r.evidence.length, 'evidence source')}`, `${slotTable(r)}${evidenceNote(r)}`) +
     cliLine(cli);
 });
@@ -537,7 +549,7 @@ tool('preflight', async (f, log) => {
       <div><b>Estimate</b><span>${pl.estimatedGas ?? 'n/a'}</span></div>
       <div><b>maxFeePerGas</b><span>${formatUnits(BigInt(pl.maxFeePerGas), 'gwei')} gwei</span></div>
       <div><b>Quota reserved</b><span>${trimNum(pl.reservePros)} PROS</span></div></div>`) +
-    (r.lanes && r.lanes.senders.length > 1 ? card('Parallel safety vs peers', '', `<div class="body scroll"><div style="min-width:560px">${laneSvg(modelFromReport(r.lanes))}</div></div>${legend()}`) : '') +
+    (r.lanes && r.lanes.senders.length > 1 ? card('Parallel safety vs peers', '', `<div class="body scroll"><div class="map">${laneSvg(modelFromReport(r.lanes), { W: mapW($('#l-preflight')) })}</div></div>${legend()}`) : '') +
     cliLine(cli);
 });
 
@@ -698,6 +710,15 @@ $$('.samples').forEach(group => group.addEventListener('click', ev => {
   runSample(group.dataset.for, b.dataset.sample);
 }));
 $$('[data-run]').forEach(b => b.addEventListener('click', () => { const [tab, key] = b.dataset.run.split(':'); show(tab); if (!$(`#f-${tab}`).dataset.running) runSample(tab, key); }));
+// The first visit to a tab runs its example, so no panel opens empty. Proof is left to its button (13 chain reads).
+function autoRun(tab) {
+  autoRun.done ??= new Set();
+  if (autoRun.done.has(tab)) return;
+  autoRun.done.add(tab);
+  const b = $(`#p-${tab} [data-run]`), f = $(`#f-${tab}`), o = $(`#o-${tab}`);
+  if (!b || !f || f.dataset.running || (o && o.childElementCount)) return;
+  runSample(tab, b.dataset.run.split(':')[1]);
+}
 // Empty results show the outline of what a run produces.
 $$('.empty[data-ghost]').forEach(e => { const g = document.createElement('div'); g.className = 'ghost'; g.setAttribute('aria-hidden', 'true'); g.innerHTML = e.dataset.ghost.split(',').map(t => `<span>${esc(t)}</span>`).join(''); e.append(g); });
 fill($('#f-lanes'), SAMPLES.lanes.hotslot);
@@ -706,3 +727,4 @@ fill($('#f-preflight'), SAMPLES.preflight.go);
 fill($('#f-attribute'), SAMPLES.attribute.all);
 fill($('#f-watch'), SAMPLES.watch.challenge);
 fill($('#f-edge'), SAMPLES.edge.B);
+autoRun(tabs.find(b => b.getAttribute('aria-selected') === 'true')?.dataset.tab ?? 'lanes');

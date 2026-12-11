@@ -8,7 +8,7 @@
 <meta property="og:title" content="Lanes Inspector">
 <meta property="og:description" content="Policy audit, parallel safety, preflight and fee attribution for Pharos sponsored transactions. Read-only, in the browser.">
 <meta name="theme-color" content="#0f1114">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%230f1114'/%3E%3Cpath d='M7 10h18M7 16h18M7 22h18' stroke='%23384049' stroke-width='2'/%3E%3Crect x='17' y='6' width='5' height='20' rx='1' fill='none' stroke='%23e8b931' stroke-width='1.6'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23e8b931'/%3E%3Cpath d='M9 7v17h16' fill='none' stroke='%230f1114' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M15 7v11h10' fill='none' stroke='%230f1114' stroke-opacity='.45' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -20,7 +20,7 @@
 <header class="top">
   <div class="wrap top-row">
     <a class="brand" href="#" aria-label="Lanes Inspector, top of page">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 10h22M5 16h22M5 22h22" stroke="var(--line-strong)" stroke-width="2"/><rect x="17" y="5" width="5" height="22" rx="1" fill="none" stroke="var(--accent)" stroke-width="1.8"/></svg>
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6" fill="var(--accent)"/><path d="M9 7v17h16" fill="none" stroke="#0f1114" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 7v11h10" fill="none" stroke="#0f1114" stroke-opacity=".45" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="wordmark">lanes</span><span class="product">inspector</span>
     </a>
     <nav class="top-links" aria-label="Project">
@@ -36,10 +36,9 @@
 <main>
   <section class="wrap intro" aria-labelledby="intro-h">
     <div class="intro-text">
-      <h1 id="intro-h">Lanes Inspector</h1>
-      <p class="lede">Reads a Pharos sponsor contract and a sponsored <code>0x53</code> transaction the way the node will: which storage
-        slots <code>willPay</code> writes, whether it follows the starter kit's policy rules, whether the call will be approved,
-        revert or be declined, and once it is mined, who paid the fee.</p>
+      <h1 id="intro-h">See what a sponsored transaction will do before you send it.</h1>
+      <p class="lede">Lanes reads a Pharos sponsor contract the way the node does. It shows which storage slots <code>willPay</code>
+        writes, whether a <code>0x53</code> call will be approved, revert or be declined, and once it is mined, who paid the fee.</p>
       <p class="lede small">It runs the <a href="https://www.npmjs.com/package/pharos-lanes">pharos-lanes</a> library in this tab against the
         public Atlantic RPC. It takes addresses and transaction hashes; it never asks for a key and sends nothing.</p>
       <div class="cmd"><span class="prompt" aria-hidden="true">$</span><code class="txt" id="hero-cmd">npx pharos-lanes audit --sponsor 0x0873E89858D3B08da1B7Bd63a8846a12FfdB1356 --senders 0x53F494772e05f3E967ca8d739f6395D76cD43B3A,0x03582AC4EFc6603D419700d297664E9a7B440d13</code>
@@ -282,9 +281,14 @@
 </main>
 
 <footer class="wrap foot">
-  <span>pharos-lanes <span id="ver">0.5.0</span> · MIT</span>
-  <span><a href="https://github.com/hackid02/pharos-lanes">Source</a> · <a href="https://www.npmjs.com/package/pharos-lanes">npm</a> · <a href="https://github.com/hackid02/pharos-lanes/blob/main/SUBMISSION_PROOF.md">Submission proof</a></span>
-  <span>Pharos Atlantic, chain 688689 · Build Gasless on Pharos, Track 2</span>
+  <div class="foot-brand"><svg class="mark sm" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6" fill="var(--accent)"/><path d="M9 7v17h16" fill="none" stroke="#0f1114" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 7v11h10" fill="none" stroke="#0f1114" stroke-opacity=".45" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>pharos-lanes <span id="ver">0.5.0</span></span><span class="dim">MIT</span></div>
+  <nav class="foot-links" aria-label="Footer">
+    <a href="https://github.com/hackid02/pharos-lanes">Source</a>
+    <a href="https://www.npmjs.com/package/pharos-lanes">npm</a>
+    <a href="https://github.com/hackid02/pharos-lanes#readme">Docs</a>
+    <a href="https://github.com/hackid02/pharos-lanes/blob/main/SUBMISSION_PROOF.md">Submission proof</a>
+  </nav>
+  <span class="dim">Pharos Atlantic · chain 688689 · Track 2</span>
 </footer>
 <script type="module" src="app.js"></script>
 </body>
