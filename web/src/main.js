@@ -2,7 +2,7 @@
 import { getAddress, parseUnits, formatUnits, formatEther } from 'ethers';
 import {
   LanesProvider, preflight, footprint, writeEvidence, recentSponsoredTxs, analyze, attribute, verifyClaims,
-  audit, watchOnce, traceWillPay, traceEvidence, encodeWillPay,
+  audit, watchOnce, traceWillPay, traceEvidence, encodeWillPay, quotaEdge,
 } from '../../src/index.ts';
 import claimsFile from '../../evidence/claims.json';
 
@@ -69,6 +69,11 @@ const SAMPLES = {
     declined: { tx: TX.cDeclined },
     fees: { tx: [TX.send10, TX.send2].join('\n') },
   },
+  edge: {
+    A: { sender: ADDR.A, sponsor: ADDR.challenge, target: '', data: '' },
+    B: { sender: ADDR.B, sponsor: ADDR.challenge, target: '', data: '' },
+    C: { sender: ADDR.C, sponsor: ADDR.challenge, target: '', data: '' },
+  },
   watch: {
     challenge: { sponsor: ADDR.challenge, senders: ABC },
     faucet: { sponsor: ADDR.faucet, senders: '' },
@@ -96,7 +101,50 @@ const trimNum = s => { const [i, f = ''] = String(s).split('.'); const t = f.sli
 const errMsg = e => e?.shortMessage || e?.error?.message || e?.message || String(e);
 const plural = (n, one, many = one + 's') => `${n} ${new Intl.PluralRules('en').select(n) === 'one' ? one : many}`;
 
-function fill(form, vals) { for (const [k, v] of Object.entries(vals)) { const el = form.elements[k]; if (el) el.value = v; } }
+function fill(form, vals) {
+  for (const [k, v] of Object.entries(vals)) { const el = form.elements[k]; if (el) { el.value = v; el.removeAttribute('aria-invalid'); } }
+  $$('.field-err', form).forEach(x => x.remove());
+}
+
+/** Input errors the user can fix: shown next to the field instead of a library message. */
+class FieldError extends Error { constructor(el, msg) { super(msg); this.el = el; } }
+const fieldName = el => el.closest('label')?.firstChild?.textContent.trim() || el.name;
+const clip = v => (v.length > 46 ? v.slice(0, 46) + '…' : v);
+const toAddr = (el, v) => {
+  // Accept any casing: all-lower and all-upper are unchecksummed; mixed case must be a valid checksum.
+  const plain = v.slice(2) === v.slice(2).toLowerCase() || v.slice(2) === v.slice(2).toUpperCase();
+  try { return getAddress(plain ? v.toLowerCase() : v); }
+  catch { throw new FieldError(el, `${fieldName(el)}: "${clip(v)}" is not a valid 0x address (20 bytes${plain ? '' : ', checksum'}).`); }
+};
+function oneAddr(el, { fallback } = {}) {
+  const v = el.value.trim();
+  if (!v) { if (fallback) return fallback; throw new FieldError(el, `${fieldName(el)} is required.`); }
+  return toAddr(el, v);
+}
+function manyAddr(el, { min = 0 } = {}) {
+  const items = list(el.value);
+  if (items.length < min) throw new FieldError(el, `${fieldName(el)}: add at least ${min === 1 ? 'one address' : `${min} addresses`}.`);
+  return items.map(v => toAddr(el, v));
+}
+function hexField(el, fallback) {
+  const v = el.value.trim();
+  if (!v) { if (fallback) return fallback; throw new FieldError(el, `${fieldName(el)} is required.`); }
+  if (!/^0x([0-9a-fA-F]{2})*$/.test(v)) throw new FieldError(el, `${fieldName(el)} must be 0x-prefixed hex with an even number of digits.`);
+  return v;
+}
+function numField(el, { decimal = false } = {}) {
+  const v = el.value.trim();
+  if (!v) return undefined;
+  if (!(decimal ? /^\d+(\.\d+)?$/ : /^\d+$/).test(v) || Number(v) === 0) throw new FieldError(el, `${fieldName(el)} must be a positive ${decimal ? 'number' : 'whole number'}, or blank.`);
+  return v;
+}
+function txHashes(el) {
+  const items = list(el.value);
+  if (!items.length) throw new FieldError(el, `${fieldName(el)}: add at least one transaction hash.`);
+  const bad = items.find(h => !/^0x[0-9a-fA-F]{64}$/.test(h));
+  if (bad) throw new FieldError(el, `${fieldName(el)}: "${clip(bad)}" is not a 32-byte 0x hash.`);
+  return items;
+}
 
 function verdictBox(kind, badge, text, sub = '') {
   return `<div class="verdict v-${kind} enter"><span class="badge">${esc(badge)}</span><p>${text}${sub ? `<span class="sub">${sub}</span>` : ''}</p></div>`;
@@ -132,14 +180,34 @@ function runLog(sel) {
 /** Wire a form: status text (tests wait for it to clear), button lock, error box. */
 function tool(id, run) {
   const f = $(`#f-${id}`);
+  f.addEventListener('input', ev => {
+    if (!ev.target.hasAttribute('aria-invalid')) return;
+    ev.target.removeAttribute('aria-invalid');
+    ev.target.parentElement.querySelector('.field-err')?.remove();
+  });
   f.addEventListener('submit', async ev => {
     ev.preventDefault();
+    if (f.dataset.running) return;
     const btn = $('button[type=submit]', f), st = $(`#s-${id}`), out = $(`#o-${id}`);
+    $$('.field-err', f).forEach(x => x.remove());
+    $$('[aria-invalid]', f).forEach(x => x.removeAttribute('aria-invalid'));
     const log = runLog(`#l-${id}`);
-    btn.disabled = true; st.textContent = 'Running…'; out.innerHTML = '';
+    f.dataset.running = '1'; btn.disabled = true; st.textContent = 'Running…'; out.innerHTML = '';
     try { out.innerHTML = await run(f, log); log.done(); }
-    catch (e) { log.clear(); out.innerHTML = verdictBox('warn', 'ERROR', esc(errMsg(e))); }
-    finally { st.textContent = ''; btn.disabled = false; }
+    catch (e) {
+      log.clear();
+      if (e instanceof FieldError) {
+        e.el.setAttribute('aria-invalid', 'true');
+        const msg = document.createElement('span'); msg.className = 'field-err'; msg.textContent = e.message;
+        e.el.insertAdjacentElement('afterend', msg);
+        const d = e.el.closest('details'); if (d) d.open = true;
+        e.el.focus({ preventScroll: true });
+        out.innerHTML = verdictBox('warn', 'CHECK INPUT', esc(e.message));
+      } else out.innerHTML = verdictBox('warn', 'ERROR', esc(errMsg(e)), 'If this is a timeout, the public RPC may be rate-limiting. Try again in a few seconds.');
+    } finally {
+      delete f.dataset.running; st.textContent = ''; btn.disabled = false;
+      $$(`.samples[data-for="${id}"] button`).forEach(b => b.removeAttribute('aria-busy'));
+    }
   });
 }
 
@@ -150,30 +218,51 @@ $('#theme').addEventListener('click', () => {
   const next = cur === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem('lanes-theme', next); } catch { /* private mode */ }
+  themeLabel();
 });
+function themeLabel() {
+  const dark = (document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+  $('#theme').setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
+  $('meta[name=theme-color]').setAttribute('content', dark ? '#0f1114' : '#fbfaf7');
+}
+themeLabel();
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-copy],[data-copy-text]');
   if (!b) return;
   const text = b.dataset.copyText ?? $(b.dataset.copy).textContent.trim();
-  try { await navigator.clipboard.writeText(text); b.dataset.done = ''; b.textContent = 'Copied'; setTimeout(() => { delete b.dataset.done; b.textContent = 'Copy'; }, 1400); } catch { /* no clipboard */ }
+  try { await navigator.clipboard.writeText(text); b.dataset.done = ''; b.textContent = 'Copied'; }
+  catch { b.textContent = 'Copy blocked'; }
+  clearTimeout(b._t); b._t = setTimeout(() => { delete b.dataset.done; b.textContent = 'Copy'; }, 1400);
 });
 
 const tabs = $$('.tabs button');
-function show(tab) {
-  tabs.forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+/** Scroll the tab strip (it overflows on phones) so the selected tab is fully visible. */
+function revealTab(cur, instant) {
+  const bar = cur?.parentElement;
+  if (!bar || bar.scrollWidth <= bar.clientWidth) return;
+  const delta = cur.getBoundingClientRect().left - bar.getBoundingClientRect().left - 16;
+  bar.scrollTo({ left: bar.scrollLeft + delta, behavior: instant ? 'instant' : 'smooth' });
+}
+// Webfonts widen the tabs after the first layout: reveal the selected tab again once they arrive.
+document.fonts?.ready.then(() => revealTab(tabs.find(b => b.getAttribute('aria-selected') === 'true'), true));
+function show(tab, { instant = false } = {}) {
+  tabs.forEach(b => { const on = b.dataset.tab === tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
+  revealTab(tabs.find(b => b.dataset.tab === tab), instant);
   $$('.panel').forEach(pn => { pn.hidden = pn.dataset.panel !== tab; });
   try { history.replaceState(null, '', `#${tab}`); } catch { /* ignore */ }
 }
 tabs.forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
 tabs.forEach((b, i) => b.addEventListener('keydown', ev => {
   const d = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0;
-  if (!d) return;
-  const n = tabs[(i + d + tabs.length) % tabs.length];
+  const n = ev.key === 'Home' ? tabs[0] : ev.key === 'End' ? tabs[tabs.length - 1] : d ? tabs[(i + d + tabs.length) % tabs.length] : null;
+  if (!n) return;
+  ev.preventDefault();
   n.focus(); show(n.dataset.tab);
 }));
+addEventListener('hashchange', () => { const h = location.hash.slice(1); if (tabs.some(b => b.dataset.tab === h)) show(h); });
 $$('[data-go]').forEach(a => a.addEventListener('click', () => show(a.dataset.go)));
 const initial = location.hash.slice(1);
-if (tabs.some(b => b.dataset.tab === initial)) show(initial);
+if (tabs.some(b => b.dataset.tab === initial)) show(initial, { instant: true });
 
 // ---------- network status ----------
 let lastBlock = 0;
@@ -229,7 +318,7 @@ function laneSvg(m, { animate = false, W = 880 } = {}) {
 
   m.lanes.forEach((l, i) => {
     const yy = y(i), mid = yy + LANE_H / 2;
-    o.push(`<rect x="${LABEL_W}" y="${yy}" width="${W - LABEL_W - 2}" height="${LANE_H}" rx="10" fill="var(--lane)" stroke="var(--line)"/>`);
+    o.push(`<rect x="${LABEL_W}" y="${yy}" width="${W - LABEL_W - 2}" height="${LANE_H}" rx="4" fill="var(--lane)" stroke="var(--line)"/>`);
     o.push(`<line x1="${LABEL_W + 14 + ownW + 6}" y1="${mid}" x2="${W - 14}" y2="${mid}" stroke="var(--lane-mark)" stroke-width="2" stroke-dasharray="12 10" stroke-linecap="round"/>`);
     o.push(`<text x="2" y="${yy + 23}" font-size="${l.tag.length > 3 ? 13 : 19}" font-weight="600" fill="var(--text)" letter-spacing="-0.02em">${esc(l.tag)}</text>`);
     const sc = l.state === 'approved' ? 'var(--ok)' : l.state === 'declined' ? 'var(--bad)' : 'var(--warn)';
@@ -239,8 +328,8 @@ function laneSvg(m, { animate = false, W = 880 } = {}) {
     l.own.slice(0, 2).forEach((s, j) => {
       const x = LABEL_W + 12 + j * (CHIP_W + 8);
       const c = ACCESS_COLOR[s.access] === 'var(--bad)' ? 'var(--ok)' : ACCESS_COLOR[s.access];
-      o.push(`<rect x="${x}" y="${yy + 9}" width="${CHIP_W}" height="${LANE_H - 18}" rx="7" fill="var(--surface)" stroke="${c}" stroke-opacity="0.7"/>`);
-      o.push(`<rect x="${x}" y="${yy + 9}" width="3" height="${LANE_H - 18}" rx="1.5" fill="${c}"/>`);
+      o.push(`<rect x="${x}" y="${yy + 9}" width="${CHIP_W}" height="${LANE_H - 18}" rx="3" fill="var(--surface)" stroke="${c}" stroke-opacity="0.7"/>`);
+      o.push(`<rect x="${x}" y="${yy + 9}" width="3" height="${LANE_H - 18}" rx="1" fill="${c}"/>`);
       o.push(`<text class="mono" x="${x + 11}" y="${yy + 24}" font-size="11" fill="var(--text)">${esc(s.text)}</text>`);
       o.push(`<text x="${x + 11}" y="${yy + 36}" font-size="9.5" fill="var(--text-3)">${esc(s.access === 'inferred-written' ? 'own · written (inferred)' : `own · ${s.access}`)}</text>`);
     });
@@ -253,7 +342,7 @@ function laneSvg(m, { animate = false, W = 880 } = {}) {
     const y0 = y(Math.min(...s.lanes)) - 5, y1 = y(Math.max(...s.lanes)) + LANE_H + 5;
     const c = ACCESS_COLOR[s.access];
     const w = s.access === 'written';
-    o.push(`<rect class="${w && animate ? 'gate-hot' : ''}" x="${x}" y="${y0}" width="${colW}" height="${y1 - y0}" rx="9" fill="${w ? 'url(#hatch)' : c}" fill-opacity="${w ? 1 : 0.07}" stroke="${c}" stroke-width="${w ? 2 : 1.25}" ${w ? '' : 'stroke-dasharray="5 4"'}/>`);
+    o.push(`<rect class="${w && animate ? 'gate-hot' : ''}" x="${x}" y="${y0}" width="${colW}" height="${y1 - y0}" rx="3" fill="${w ? 'url(#hatch)' : c}" fill-opacity="${w ? 1 : 0.07}" stroke="${c}" stroke-width="${w ? 2 : 1.25}" ${w ? '' : 'stroke-dasharray="5 4"'}/>`);
     o.push(`<text class="mono" x="${x + colW / 2}" y="${Math.max(14, y0 - 9)}" text-anchor="middle" font-size="11" fill="var(--text)">${esc(s.text)}</text>`);
     s.lanes.forEach(i => o.push(`<circle cx="${x + colW / 2}" cy="${y(i) + LANE_H / 2}" r="5" fill="${c}" stroke="var(--surface)" stroke-width="2"/>`));
     o.push(`<text x="${x + colW / 2}" y="${y1 + 17}" text-anchor="middle" font-size="11" font-weight="600" fill="${c}">${esc(w ? 'written · one queue' : s.access === 'read-only' ? 'read-only · safe' : s.access === 'unverified' ? 'not proven' : s.access)}</text>`);
@@ -282,7 +371,7 @@ function legend() {
 const DEMO = {
   hot: {
     name: 'HotSlotSponsor', addr: ADDR.hotslot, stat: ['bad', 'SERIALIZED'],
-    text: 'Every approval writes slot 0, totalSponsored. Four senders, one queue.',
+    text: 'Every approval writes slot 0 (totalSponsored), so four senders share one queue.',
     model: {
       lanes: ['A', 'B', 'C', 'D'].map((t, i) => ({ tag: t, sub: '', state: 'approved', own: [{ text: `usedBy[${t}]`, access: 'written' }] })),
       shared: [{ text: 'slot 0', access: 'written', lanes: [0, 1, 2, 3] }],
@@ -290,7 +379,7 @@ const DEMO = {
   },
   sharded: {
     name: 'ShardedSponsor', addr: ADDR.sharded, stat: ['ok', 'PARALLEL-SAFE'],
-    text: 'Each approval writes only usedBySender[sender] and emits an event. Four txs side by side.',
+    text: 'Each approval writes only its own sender\'s slot and emits an event. Four transactions run side by side.',
     model: {
       lanes: ['A', 'B', 'C', 'D'].map((t, i) => ({ tag: t, sub: '', state: 'approved', own: [{ text: `usedBy[${t}]`, access: 'written' }] })),
       shared: [],
@@ -341,13 +430,13 @@ function evidenceNote(r) {
 }
 
 tool('lanes', async (f, log) => {
-  const sponsor = getAddress(f.sponsor.value.trim());
-  const senders = addrs(f.senders.value);
-  if (!senders.length) throw new Error('add at least one sender');
+  const sponsor = oneAddr(f.sponsor);
+  const senders = manyAddr(f.senders, { min: 1 });
   const opts = {
     sponsor, gasLimit: 150000n, maxFeePerGas: parseUnits('1', 'gwei'),
-    calls: [{ to: getAddress(f.target.value.trim() || ADDR.app), value: 0n, data: f.data.value.trim() || RUN1 }],
+    calls: [{ to: oneAddr(f.target, { fallback: ADDR.app }), value: 0n, data: hexField(f.data, RUN1) }],
   };
+  const explicitTx = f.tx.value.trim() ? txHashes(f.tx) : [];
   const fps = [];
   for (const s of senders) { log.step(`eth_createAccessList: ${name(s)}'s willPay footprint`); fps.push(await footprint(p, s, opts)); }
   const evidence = [];
@@ -359,7 +448,7 @@ tool('lanes', async (f, log) => {
       if (t.matchesNode) evidence.push(traceEvidence(t));
     } catch { /* trace optional */ }
   }
-  const explicit = list(f.tx.value);
+  const explicit = explicitTx;
   for (const h of explicit) {
     log.step(`storage N-1 → N around ${short(h)}`);
     try { const e = await writeEvidence(p, h); if (e) evidence.push(e); } catch { /* replay failed: skipped */ }
@@ -406,9 +495,8 @@ function checkList(items, titleOf, smallOf = () => '') {
 }
 
 tool('audit', async (f, log) => {
-  const sponsor = getAddress(f.sponsor.value.trim());
-  const senders = addrs(f.senders.value);
-  if (!senders.length) throw new Error('add at least one sender');
+  const sponsor = oneAddr(f.sponsor);
+  const senders = manyAddr(f.senders, { min: 1 });
   log.step(`tracing willPay for ${senders.map(name).join(', ')}, then spoof, gas-cap and value probes`);
   const r = await audit(p, { sponsor, senders, calls: [{ to: ADDR.app, value: 0n, data: RUN1 }], gasLimit: 150000n, maxFeePerGas: parseUnits('1', 'gwei') });
   const [kind, badge, text] = AUDIT_VERDICT[r.verdict];
@@ -429,11 +517,12 @@ const PF_VERDICT = {
   BLOCK: ['bad', 'BLOCK', 'Do not send: it would be rejected, declined (the sender pays), or burn quota for nothing.'],
 };
 tool('preflight', async (f, log) => {
+  const gas = numField(f.gas), maxFee = numField(f.maxFee, { decimal: true });
   const input = {
-    sender: getAddress(f.sender.value.trim()), sponsor: getAddress(f.sponsor.value.trim()), target: getAddress(f.target.value.trim()),
-    data: f.data.value.trim(), peers: addrs(f.peers.value), history: 0,
-    gasLimit: f.gas.value.trim() ? BigInt(f.gas.value.trim()) : undefined,
-    maxFeePerGas: f.maxFee.value.trim() ? parseUnits(f.maxFee.value.trim(), 'gwei') : undefined,
+    sender: oneAddr(f.sender), sponsor: oneAddr(f.sponsor), target: oneAddr(f.target),
+    data: hexField(f.data), peers: manyAddr(f.peers), history: 0,
+    gasLimit: gas ? BigInt(gas) : undefined,
+    maxFeePerGas: maxFee ? parseUnits(maxFee, 'gwei') : undefined,
   };
   log.step('registry, fee plan, sponsored estimate, willPay, target, node simulation, willPay trace');
   const r = await preflight(p, input);
@@ -483,7 +572,7 @@ function attributionCard(a) {
   </section>`;
 }
 tool('attribute', async (f, log) => {
-  const hashes = list(f.tx.value);
+  const hashes = txHashes(f.tx);
   let html = '';
   for (const [i, h] of hashes.entries()) {
     log.step(`${i + 1}/${hashes.length}: receipt, balances and quota at N-1 vs N for ${short(h)}`);
@@ -524,15 +613,54 @@ function watchHtml(s) {
 }
 tool('watch', async (f, log) => {
   clearInterval(watchTimer); watchTimer = null;
-  const input = { sponsor: getAddress(f.sponsor.value.trim()), senders: f.senders.value.trim() ? addrs(f.senders.value) : [] };
+  const input = { sponsor: oneAddr(f.sponsor), senders: manyAddr(f.senders) };
   log.step('SponsorRegistry now and 1000 blocks ago, sponsor logs, per-sender quota');
   const s = await watchOnce(p, input);
   if (f.auto.checked) watchTimer = setInterval(async () => { try { $('#o-watch').innerHTML = watchHtml(await watchOnce(p, input)); } catch { /* keep last */ } }, 30000);
   return watchHtml(s);
 });
 
+// ---------- quota edges ----------
+function edgeRow(k, x) {
+  return `<tr><td>${esc(k)}</td><td class="num">${x.gasLimit}</td><td class="num">${esc(trimNum(formatUnits(BigInt(x.maxFeePerGas), 'gwei')))} gwei</td>
+    <td class="num">${esc(x.reserveWei)}</td><td class="${x.willPay ? 'yes' : 'no'}">${x.willPay ? 'true' : 'false'}</td><td>${esc(x.reason ?? '')}</td></tr>`;
+}
+tool('edge', async (f, log) => {
+  const sender = oneAddr(f.sender), sponsor = oneAddr(f.sponsor);
+  const target = oneAddr(f.target, { fallback: ADDR.app }), data = hexField(f.data, RUN1);
+  log.step('latest block, base fee and a sponsored gas estimate for the recommended plan');
+  const blk = await p.getBlock('latest');
+  const maxFeePerGas = 2n * (blk.baseFeePerGas ?? 1_000_000_000n);
+  let gasLimit = 150_000n;
+  try {
+    const est = BigInt(await p.send('eth_estimateGas', [{ from: sender, to: target, data, value: '0x0', maxFeePerGas: '0x' + maxFeePerGas.toString(16), maxPriorityFeePerGas: '0x0', payer: sponsor, payerData: '0x', gas: '0x493e0' }, 'latest']));
+    gasLimit = (est * 12000n + 9999n) / 10000n;
+  } catch { /* declined or unfunded: keep the fallback */ }
+  log.step(`willPay as ${name(sender)} at block ${blk.number.toLocaleString('en-US')}: binary search of the gas cap, then the budget edge`);
+  const r = await quotaEdge(p, { sender, sponsor, target, data, block: blk.number, plan: { gasLimit, maxFeePerGas } });
+  const rem = r.remainingWei === null ? null : BigInt(r.remainingWei);
+  const found = r.gasCap || r.budget;
+  const rows = [];
+  if (r.gasCap) rows.push(edgeRow('Gas cap', r.gasCap.approved), edgeRow('Gas cap + 1', r.gasCap.declined));
+  if (r.budget) {
+    rows.push(edgeRow(BigInt(r.budget.approved.reserveWei) === rem ? 'Reserve = budget' : 'Largest fit', r.budget.approved));
+    rows.push(edgeRow(BigInt(r.budget.declined.reserveWei) === rem + 1n ? 'Reserve = budget + 1 wei' : 'Next fee step', r.budget.declined));
+  }
+  const table = rows.length ? `<div class="scroll"><table><thead><tr><th>Edge</th><th class="num"><span class="nc">gasLimit</span></th><th class="num"><span class="nc">maxFeePerGas</span></th><th class="num">Reserve, wei</th><th><span class="nc">willPay</span></th><th><span class="nc">checkPayment</span></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '';
+  const kv = `<div class="kv"><div><b>Remaining budget</b><span>${rem === null ? 'no budget view' : `${rem.toLocaleString('en-US')} wei`}</span></div>
+    ${rem !== null ? `<div><b>In PROS</b><span>${pros(rem)}</span></div>` : ''}
+    ${r.callsLeft ? `<div><b>Calls left at ${r.callsLeft.gasLimit} gas × ${trimNum(formatUnits(BigInt(r.callsLeft.maxFeePerGas), 'gwei'))} gwei</b><span>${r.callsLeft.calls}</span></div>` : ''}
+    <div><b>Block</b><span>${r.block.toLocaleString('en-US')}</span></div></div>`;
+  const notes = r.notes.map(n => `<p class="note" style="padding:0 16px 12px">${esc(n)}</p>`).join('');
+  return (found
+    ? verdictBox(r.ok ? 'ok' : 'bad', r.ok ? 'EDGES FOUND' : 'UNEXPECTED', esc(r.rule.replace(/^approve iff/, 'Approves when')) + '.', `${esc(name(sender))} → ${esc(name(sponsor))}`)
+    : verdictBox('warn', 'NO EDGE', esc(r.notes[0] ?? 'No edge found.'), `${esc(name(sender))} → ${esc(name(sponsor))}`)) +
+    card('Edges', 'willPay as the sender, one block', kv + table + notes) +
+    cliLine(`npx pharos-lanes edge --sender ${sender} --sponsor ${sponsor}`);
+});
+
 // ---------- verify ----------
-$('#claims-count').textContent = `${plural(claimsFile.claims.length, 'claim')}, not checked yet`;
+$('#claims-count').textContent = `${plural(claimsFile.claims.length, 'claim')} in claims.json, not checked yet.`;
 $('#b-verify').addEventListener('click', async ev => {
   const btn = ev.currentTarget, st = $('#s-verify'), out = $('#o-verify');
   const claims = claimsFile.claims;
@@ -565,11 +693,16 @@ function runSample(tab, key) {
 }
 $$('.samples').forEach(group => group.addEventListener('click', ev => {
   const b = ev.target.closest('button[data-sample]');
-  if (b) runSample(group.dataset.for, b.dataset.sample);
+  if (!b || $(`#f-${group.dataset.for}`).dataset.running) return;
+  b.setAttribute('aria-busy', 'true');
+  runSample(group.dataset.for, b.dataset.sample);
 }));
-$$('[data-run]').forEach(b => b.addEventListener('click', () => { const [tab, key] = b.dataset.run.split(':'); show(tab); runSample(tab, key); }));
+$$('[data-run]').forEach(b => b.addEventListener('click', () => { const [tab, key] = b.dataset.run.split(':'); show(tab); if (!$(`#f-${tab}`).dataset.running) runSample(tab, key); }));
+// Empty results show the outline of what a run produces.
+$$('.empty[data-ghost]').forEach(e => { const g = document.createElement('div'); g.className = 'ghost'; g.setAttribute('aria-hidden', 'true'); g.innerHTML = e.dataset.ghost.split(',').map(t => `<span>${esc(t)}</span>`).join(''); e.append(g); });
 fill($('#f-lanes'), SAMPLES.lanes.hotslot);
 fill($('#f-audit'), SAMPLES.audit.faucet);
 fill($('#f-preflight'), SAMPLES.preflight.go);
 fill($('#f-attribute'), SAMPLES.attribute.all);
 fill($('#f-watch'), SAMPLES.watch.challenge);
+fill($('#f-edge'), SAMPLES.edge.B);

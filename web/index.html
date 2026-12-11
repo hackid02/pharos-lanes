@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lanes Inspector</title>
-<meta name="description" content="Audit, preflight and parallel-safety for Pharos sponsored (0x53) transactions, in your browser against the public Atlantic RPC. Read-only: addresses only, nothing is signed or sent.">
+<meta name="description" content="Check Pharos sponsored (0x53) transactions and sponsor contracts in the browser: willPay policy audit, parallel safety, preflight, exact quota edges, fee attribution. Read-only against the public Atlantic RPC.">
 <meta property="og:title" content="Lanes Inspector">
-<meta property="og:description" content="Know what a Pharos sponsored transaction will do before anyone signs it.">
-<meta name="theme-color" content="#0a0c0f">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0c0f'/%3E%3Cpath d='M6 10h20M6 16h20M6 22h20' stroke='%232d3540' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='16' r='3.2' fill='%23f4c84a'/%3E%3C/svg%3E">
+<meta property="og:description" content="Policy audit, parallel safety, preflight and fee attribution for Pharos sponsored transactions. Read-only, in the browser.">
+<meta name="theme-color" content="#0f1114">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%230f1114'/%3E%3Cpath d='M7 10h18M7 16h18M7 22h18' stroke='%23384049' stroke-width='2'/%3E%3Crect x='17' y='6' width='5' height='20' rx='1' fill='none' stroke='%23e8b931' stroke-width='1.6'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <script>try { const t = localStorage.getItem('lanes-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
 </head>
@@ -19,244 +19,273 @@
 <a class="skip" href="#inspector">Skip to the inspector</a>
 <header class="top">
   <div class="wrap top-row">
-    <a class="brand" href="#" aria-label="Lanes Inspector, top">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--surface-3)"/><path d="M6 10h20M6 16h20M6 22h20" stroke="var(--line-2)" stroke-width="2.4" stroke-linecap="round"/><circle cx="20" cy="16" r="3.2" fill="var(--beam)"/></svg>
-      <span>Lanes <small>Inspector</small></span>
+    <a class="brand" href="#" aria-label="Lanes Inspector, top of page">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 10h22M5 16h22M5 22h22" stroke="var(--line-strong)" stroke-width="2"/><rect x="17" y="5" width="5" height="22" rx="1" fill="none" stroke="var(--accent)" stroke-width="1.8"/></svg>
+      <span class="wordmark">lanes</span><span class="product">inspector</span>
     </a>
     <nav class="top-links" aria-label="Project">
-      <div class="net" id="net" title="Live connection to the public Atlantic RPC"><span class="dot"></span><span id="net-text">connecting…</span></div>
-      <a href="https://github.com/hackid02/pharos-lanes" aria-label="Source on GitHub"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="lbl">Source</span></a>
-      <a href="https://www.npmjs.com/package/pharos-lanes" aria-label="pharos-lanes on npm"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M0 4h16v7H8v1H5v-1H0V4zm1 6h2V6h1v4h1V5H1v5zm5-5v6h2v-1h2V5H6zm2 1h1v3H8V6zm3-1v5h2V6h1v4h1V5h-4z"/></svg><span class="lbl">npm</span></a>
-      <button class="icon-btn" id="theme" type="button" aria-label="Switch colour theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11" /><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/></svg></button>
+      <a href="https://github.com/hackid02/pharos-lanes#readme">Docs</a>
+      <a href="https://www.npmjs.com/package/pharos-lanes">npm</a>
+      <a href="https://github.com/hackid02/pharos-lanes">GitHub</a>
+      <div class="net" id="net" title="Latest block from the public Atlantic RPC"><span class="dot" aria-hidden="true"></span><span id="net-text">connecting</span></div>
+      <button class="icon-btn" id="theme" type="button" aria-label="Switch to light theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none"/></svg></button>
     </nav>
   </div>
 </header>
 
 <main>
-  <section class="wrap hero" aria-labelledby="hero-h">
-    <div>
-      <p class="eyebrow">Pharos Atlantic · sponsored 0x53 transactions</p>
-      <h1 id="hero-h">Know what a sponsored tx will do <span class="beam">before</span> anyone signs it.</h1>
-      <p class="lede">Lanes traces a sponsor's <code>willPay</code> opcode by opcode, checks it against the starter kit's policy rules,
-        and proves which storage slots it writes. One shared written slot puts every sender in a single queue. Then it preflights the tx,
-        and after mining it says who really paid.</p>
-      <div class="cmd"><span class="prompt" aria-hidden="true">$</span><span class="txt" id="hero-cmd">npx pharos-lanes audit --sponsor 0x0873E89858D3B08da1B7Bd63a8846a12FfdB1356 --senders 0x53F494772e05f3E967ca8d739f6395D76cD43B3A,0x03582AC4EFc6603D419700d297664E9a7B440d13</span>
+  <section class="wrap intro" aria-labelledby="intro-h">
+    <div class="intro-text">
+      <h1 id="intro-h">Lanes Inspector</h1>
+      <p class="lede">Reads a Pharos sponsor contract and a sponsored <code>0x53</code> transaction the way the node will: which storage
+        slots <code>willPay</code> writes, whether it follows the starter kit's policy rules, whether the call will be approved,
+        revert or be declined, and once it is mined, who paid the fee.</p>
+      <p class="lede small">It runs the <a href="https://www.npmjs.com/package/pharos-lanes">pharos-lanes</a> library in this tab against the
+        public Atlantic RPC. It takes addresses and transaction hashes; it never asks for a key and sends nothing.</p>
+      <div class="cmd"><span class="prompt" aria-hidden="true">$</span><code class="txt" id="hero-cmd">npx pharos-lanes audit --sponsor 0x0873E89858D3B08da1B7Bd63a8846a12FfdB1356 --senders 0x53F494772e05f3E967ca8d739f6395D76cD43B3A,0x03582AC4EFc6603D419700d297664E9a7B440d13</code>
         <button class="btn sm copy" type="button" data-copy="#hero-cmd">Copy</button></div>
-      <div class="hero-actions">
-        <a class="btn primary" href="#inspector" data-go="audit">Audit a sponsor</a>
-        <a class="btn" href="#inspector" data-go="preflight">Preflight a tx</a>
-      </div>
-      <ul class="facts">
-        <li>Runs the npm package in your browser</li>
-        <li>Addresses only, never keys</li>
-        <li>Nothing is signed or sent</li>
-      </ul>
     </div>
 
-    <figure class="demo" aria-labelledby="demo-t" style="margin:0">
+    <figure class="demo" aria-labelledby="demo-t">
       <div class="demo-head">
-        <span class="demo-title" id="demo-t"><span aria-hidden="true">◇</span><b id="demo-name">HotSlotSponsor</b><span class="hide-sm" id="demo-addr">0x0d53…90fA</span></span>
+        <span class="demo-title" id="demo-t"><span class="fig">Fig. 1</span><b id="demo-name">HotSlotSponsor</b><span class="addr hide-sm" id="demo-addr">0x0d53…90fA</span></span>
         <div class="seg" role="group" aria-label="Sponsor policy">
           <button type="button" data-demo="hot" aria-pressed="true">Global counter</button>
           <button type="button" data-demo="sharded" aria-pressed="false">Per-sender</button>
         </div>
       </div>
       <div class="demo-body" id="demo-svg"></div>
-      <div class="demo-foot"><span id="demo-text">Every approval writes slot 0. Four senders, four txs, one queue.</span><span class="stat bad" id="demo-stat">SERIALIZED</span></div>
+      <div class="demo-foot"><span id="demo-text">Every approval writes slot 0. Four senders, one queue.</span><span class="stat bad" id="demo-stat">SERIALIZED</span></div>
     </figure>
   </section>
 
-  <section class="wrap" id="inspector" aria-labelledby="insp-h">
-    <div class="section-head">
-      <div>
-        <h2 id="insp-h">Inspector</h2>
-        <p>Live against the public Atlantic RPC. Pick an example or paste your own addresses; every result shows the CLI command that reproduces it.</p>
-      </div>
-      <nav class="tabs" role="tablist" aria-label="Tools">
-        <button role="tab" data-tab="lanes" aria-selected="true">Parallel safety</button>
-        <button role="tab" data-tab="audit" aria-selected="false">Policy audit</button>
-        <button role="tab" data-tab="preflight" aria-selected="false">Preflight</button>
-        <button role="tab" data-tab="attribute" aria-selected="false">Who paid</button>
-        <button role="tab" data-tab="watch" aria-selected="false">Pool watch</button>
-        <button role="tab" data-tab="verify" aria-selected="false">Verify proof</button>
-      </nav>
-    </div>
+  <section class="wrap bench" id="inspector" aria-label="Inspector">
+    <nav class="tabs" role="tablist" aria-label="Tools">
+      <button role="tab" id="t-lanes" data-tab="lanes" aria-selected="true" aria-controls="p-lanes">Parallel safety<span class="cmdname">check</span></button>
+      <button role="tab" id="t-audit" data-tab="audit" aria-selected="false" aria-controls="p-audit" tabindex="-1">Policy audit<span class="cmdname">audit</span></button>
+      <button role="tab" id="t-preflight" data-tab="preflight" aria-selected="false" aria-controls="p-preflight" tabindex="-1">Preflight<span class="cmdname">preflight</span></button>
+      <button role="tab" id="t-edge" data-tab="edge" aria-selected="false" aria-controls="p-edge" tabindex="-1">Quota edges<span class="cmdname">edge</span></button>
+      <button role="tab" id="t-attribute" data-tab="attribute" aria-selected="false" aria-controls="p-attribute" tabindex="-1">Who paid<span class="cmdname">attribute</span></button>
+      <button role="tab" id="t-watch" data-tab="watch" aria-selected="false" aria-controls="p-watch" tabindex="-1">Pool<span class="cmdname">watch</span></button>
+      <button role="tab" id="t-verify" data-tab="verify" aria-selected="false" aria-controls="p-verify" tabindex="-1">Proof<span class="cmdname">verify</span></button>
+    </nav>
 
     <!-- Parallel safety -->
-    <section class="panel" data-panel="lanes" role="tabpanel" aria-label="Parallel safety">
+    <section class="panel" id="p-lanes" data-panel="lanes" role="tabpanel" aria-labelledby="t-lanes">
       <div class="side">
-        <div class="box box-pad">
-          <h3>Will my users share a lane?</h3>
-          <p class="q">Maps every slot each sender's sponsored tx touches, and proves written vs read-only from the <code>willPay</code> trace and from real txs (storage N-1 → N).</p>
-          <div class="samples" data-for="lanes">
-            <p class="lbl">Examples</p>
-            <button type="button" data-sample="hotslot"><span>HotSlotSponsor<span class="sub">global counter · A, C</span></span><span class="tag bad">serialized</span></button>
-            <button type="button" data-sample="sharded"><span>ShardedSponsor<span class="sub">the fix · A, C</span></span><span class="tag ok">safe</span></button>
-            <button type="button" data-sample="challenge"><span>ChallengeSponsor<span class="sub">organizer sponsor · A, B, C</span></span><span class="tag ok">safe</span></button>
-          </div>
+        <div class="intro-box">
+          <h2>Parallel safety</h2>
+          <p class="q">Pharos runs transactions in parallel unless they touch the same storage slot. This maps every slot each sender's
+            <code>willPay</code> touches, then proves which are written, from the opcode trace and from real transactions (storage at N&#8209;1 and N).</p>
         </div>
-        <form id="f-lanes" class="box box-pad form">
+        <div class="samples" data-for="lanes">
+          <p class="lbl">Examples</p>
+          <button type="button" data-sample="hotslot"><span>HotSlotSponsor<span class="sub">global counter, senders A and C</span></span><span class="tag bad">serialized</span></button>
+          <button type="button" data-sample="sharded"><span>ShardedSponsor<span class="sub">the same policy, per-sender slot</span></span><span class="tag ok">safe</span></button>
+          <button type="button" data-sample="challenge"><span>ChallengeSponsor<span class="sub">organizer sponsor, A, B and C</span></span><span class="tag ok">safe</span></button>
+        </div>
+        <form id="f-lanes" class="form" novalidate>
           <label>Sponsor <input name="sponsor" required spellcheck="false" autocomplete="off"></label>
-          <label>Senders <small>comma-separated addresses</small><textarea name="senders" rows="3" required spellcheck="false"></textarea></label>
+          <label>Senders <small>comma or line separated</small><textarea name="senders" rows="3" required spellcheck="false"></textarea></label>
           <details class="adv"><summary>Target, calldata, evidence</summary>
             <div class="grid2">
-              <label>Target <input name="target" spellcheck="false" autocomplete="off"></label>
-              <label>Calldata <input name="data" spellcheck="false" autocomplete="off"></label>
+              <label>Target <input name="target" spellcheck="false" autocomplete="off" placeholder="ReferenceApp"></label>
+              <label>Calldata <input name="data" spellcheck="false" autocomplete="off" placeholder="run(1)"></label>
               <label>Evidence txs <input name="tx" spellcheck="false" autocomplete="off"></label>
               <label>Recent txs <input name="history" type="number" min="0" max="5" value="0"></label>
             </div>
           </details>
-          <div class="actions"><button class="btn primary" type="submit">Map the lanes</button><span class="status" id="s-lanes"></span></div>
+          <div class="actions"><button class="btn primary" type="submit">Map lanes</button><span class="status" id="s-lanes" role="status"></span></div>
         </form>
       </div>
       <div class="results">
         <div class="log" id="l-lanes" aria-live="polite"></div>
         <div id="o-lanes" class="out"></div>
-        <div class="empty"><h4>No sponsor mapped yet</h4><p>Run <b>HotSlotSponsor</b> to see a shared written slot cross every lane, then <b>ShardedSponsor</b> for the same policy with the hot slot fixed.</p>
+        <div class="empty" data-ghost="Verdict,Lane map,Slots,CLI command"><p>No sponsor mapped yet. <b>HotSlotSponsor</b> shows one written slot crossing every lane; <b>ShardedSponsor</b> is the same policy with that slot moved into a per-sender mapping.</p>
           <button class="btn" type="button" data-run="lanes:hotslot">Run HotSlotSponsor</button></div>
       </div>
     </section>
 
     <!-- Policy audit -->
-    <section class="panel" data-panel="audit" role="tabpanel" aria-label="Policy audit" hidden>
+    <section class="panel" id="p-audit" data-panel="audit" role="tabpanel" aria-labelledby="t-audit" hidden>
       <div class="side">
-        <div class="box box-pad">
-          <h3>Does this sponsor follow the rules?</h3>
-          <p class="q">Every rule in the kit's <code>SPONSOR_POLICY_NOTES</code>, checked against an opcode trace of the deployed <code>willPay</code>. The trace runs in a local EVM with state from the node's access list, and must return exactly what the node returns.</p>
-          <div class="samples" data-for="audit">
-            <p class="lbl">Examples</p>
-            <button type="button" data-sample="faucet"><span>FaucetSponsor<span class="sub">public sponsor · reads the clock</span></span><span class="tag bad">fail</span></button>
-            <button type="button" data-sample="challenge"><span>ChallengeSponsor<span class="sub">organizer sponsor</span></span><span class="tag ok">pass</span></button>
-            <button type="button" data-sample="rulebreaker"><span>RuleBreakerSponsor<span class="sub">breaks every rule on purpose</span></span><span class="tag bad">fail</span></button>
-            <button type="button" data-sample="sharded"><span>ShardedSponsor<span class="sub">our fixed fixture</span></span><span class="tag ok">pass</span></button>
-          </div>
+        <div class="intro-box">
+          <h2>Policy audit</h2>
+          <p class="q">Checks each rule in the starter kit's <code>SPONSOR_POLICY_NOTES</code> against an opcode trace of the deployed
+            <code>willPay</code>. The trace runs in a local EVM on state from the node's access list and must return exactly what the node returns.</p>
         </div>
-        <form id="f-audit" class="box box-pad form">
+        <div class="samples" data-for="audit">
+          <p class="lbl">Examples</p>
+          <button type="button" data-sample="faucet"><span>FaucetSponsor<span class="sub">public sponsor, reads block.timestamp</span></span><span class="tag bad">fail</span></button>
+          <button type="button" data-sample="challenge"><span>ChallengeSponsor<span class="sub">organizer sponsor</span></span><span class="tag ok">pass</span></button>
+          <button type="button" data-sample="rulebreaker"><span>RuleBreakerSponsor<span class="sub">test fixture, breaks every rule</span></span><span class="tag bad">fail</span></button>
+          <button type="button" data-sample="sharded"><span>ShardedSponsor<span class="sub">test fixture</span></span><span class="tag ok">pass</span></button>
+        </div>
+        <form id="f-audit" class="form" novalidate>
           <label>Sponsor <input name="sponsor" required spellcheck="false" autocomplete="off"></label>
-          <label>Senders <small>two or more prove shared writes</small><textarea name="senders" rows="3" required spellcheck="false"></textarea></label>
-          <div class="actions"><button class="btn primary" type="submit">Audit willPay</button><span class="status" id="s-audit"></span></div>
+          <label>Senders <small>two or more to prove shared writes</small><textarea name="senders" rows="3" required spellcheck="false"></textarea></label>
+          <div class="actions"><button class="btn primary" type="submit">Audit willPay</button><span class="status" id="s-audit" role="status"></span></div>
         </form>
       </div>
       <div class="results">
         <div class="log" id="l-audit" aria-live="polite"></div>
         <div id="o-audit" class="out"></div>
-        <div class="empty"><h4>No sponsor audited yet</h4><p>The public <b>FaucetSponsor</b> reads <code>block.timestamp</code> for its daily allowance, which the kit's notes advise against. See it caught from the bytecode.</p>
+        <div class="empty" data-ghost="Verdict,Rules,willPay traces,CLI command"><p>No sponsor audited yet. The public <b>FaucetSponsor</b> reads <code>block.timestamp</code> for its daily allowance, which the kit's notes advise against; the audit finds it in the bytecode.</p>
           <button class="btn" type="button" data-run="audit:faucet">Audit FaucetSponsor</button></div>
       </div>
     </section>
 
     <!-- Preflight -->
-    <section class="panel" data-panel="preflight" role="tabpanel" aria-label="Preflight" hidden>
+    <section class="panel" id="p-preflight" data-panel="preflight" role="tabpanel" aria-labelledby="t-preflight" hidden>
       <div class="side">
-        <div class="box box-pad">
-          <h3>Should I sign this?</h3>
-          <p class="q">Every check before signing: rejections before inclusion, the sponsor's decision, reverts that still burn quota, gas and fee over-reservation, the node's own sponsored simulation, policy and parallel safety.</p>
-          <div class="samples" data-for="preflight">
-            <p class="lbl">Examples</p>
-            <button type="button" data-sample="go"><span>A → run(1)<span class="sub">funded sender, healthy call</span></span><span class="tag ok">go</span></button>
-            <button type="button" data-sample="declined"><span>C, zero quota<span class="sub">declined, C would pay</span></span><span class="tag bad">block</span></button>
-            <button type="button" data-sample="revert"><span>A → run(0)<span class="sub">approved, then reverts</span></span><span class="tag bad">block</span></button>
-            <button type="button" data-sample="gasprice"><span>Signed at eth_gasPrice<span class="sub">10 gwei burns 5× the quota</span></span><span class="tag warn">warn</span></button>
-            <button type="button" data-sample="cap"><span>25 gwei<span class="sub">over the payer cap · errcode 165</span></span><span class="tag bad">block</span></button>
-          </div>
+        <div class="intro-box">
+          <h2>Preflight</h2>
+          <p class="q">Fourteen checks on one sponsored call before it is signed: rejections before inclusion, the sponsor's decision,
+            target reverts that still spend quota, gas and fee over-reservation, the node's own sponsored simulation, policy and parallel safety.</p>
         </div>
-        <form id="f-preflight" class="box box-pad form">
+        <div class="samples" data-for="preflight">
+          <p class="lbl">Examples</p>
+          <button type="button" data-sample="go"><span>A, run(1)<span class="sub">funded sender, valid call</span></span><span class="tag ok">go</span></button>
+          <button type="button" data-sample="declined"><span>C, zero quota<span class="sub">declined, C would pay the gas</span></span><span class="tag bad">block</span></button>
+          <button type="button" data-sample="revert"><span>A, run(0)<span class="sub">approved, then the target reverts</span></span><span class="tag bad">block</span></button>
+          <button type="button" data-sample="gasprice"><span>A at 10 gwei<span class="sub">eth_gasPrice, 5× the quota</span></span><span class="tag warn">warn</span></button>
+          <button type="button" data-sample="cap"><span>A at 25 gwei<span class="sub">above the payer cap, errcode 165</span></span><span class="tag bad">block</span></button>
+        </div>
+        <form id="f-preflight" class="form" novalidate>
           <div class="grid2">
             <label>Sender <input name="sender" required spellcheck="false" autocomplete="off"></label>
             <label>Sponsor <input name="sponsor" required spellcheck="false" autocomplete="off"></label>
             <label>Target <input name="target" required spellcheck="false" autocomplete="off"></label>
             <label>Calldata <input name="data" required spellcheck="false" autocomplete="off"></label>
             <label>gasLimit <small>blank: estimate × 1.2</small><input name="gas" inputmode="numeric" autocomplete="off"></label>
-            <label>maxFee gwei <small>blank: 2 × baseFee</small><input name="maxFee" inputmode="decimal" autocomplete="off"></label>
+            <label>maxFee, gwei <small>blank: 2 × baseFee</small><input name="maxFee" inputmode="decimal" autocomplete="off"></label>
           </div>
           <label>Peers <small>optional, for parallel safety</small><input name="peers" spellcheck="false" autocomplete="off"></label>
-          <div class="actions"><button class="btn primary" type="submit">Run preflight</button><span class="status" id="s-preflight"></span></div>
+          <div class="actions"><button class="btn primary" type="submit">Run preflight</button><span class="status" id="s-preflight" role="status"></span></div>
         </form>
       </div>
       <div class="results">
         <div class="log" id="l-preflight" aria-live="polite"></div>
         <div id="o-preflight" class="out"></div>
-        <div class="empty"><h4>No tx checked yet</h4><p>Try <b>A → run(0)</b>: the sponsor approves, the call reverts, and the full quota reserve is burned for nothing. Preflight blocks it before you sign.</p>
-          <button class="btn" type="button" data-run="preflight:revert">Check A → run(0)</button></div>
+        <div class="empty" data-ghost="Verdict,Checks,Signing plan,CLI command"><p>No transaction checked yet. With <b>A, run(0)</b> the sponsor approves, the call reverts, and the whole quota reserve is spent anyway. Preflight blocks it before signing.</p>
+          <button class="btn" type="button" data-run="preflight:revert">Check A, run(0)</button></div>
+      </div>
+    </section>
+
+    <!-- Quota edges -->
+    <section class="panel" id="p-edge" data-panel="edge" role="tabpanel" aria-labelledby="t-edge" hidden>
+      <div class="side">
+        <div class="intro-box">
+          <h2>Quota edges</h2>
+          <p class="q">Finds the exact point where the sponsor's answer changes, with <code>willPay</code> calls as the sender pinned to one block:
+            the largest approved gasLimit, and a reserve equal to the remaining budget against one that is 1 wei more.</p>
+        </div>
+        <div class="samples" data-for="edge">
+          <p class="lbl">Examples</p>
+          <button type="button" data-sample="B"><span>B<span class="sub">budget and budget + 1 wei, both exact</span></span><span class="tag ro">2 edges</span></button>
+          <button type="button" data-sample="A"><span>A<span class="sub">budget used by earlier txs</span></span><span class="tag ro">2 edges</span></button>
+          <button type="button" data-sample="C"><span>C<span class="sub">never granted a budget</span></span><span class="tag bad">none</span></button>
+        </div>
+        <form id="f-edge" class="form" novalidate>
+          <label>Sender <input name="sender" required spellcheck="false" autocomplete="off"></label>
+          <label>Sponsor <input name="sponsor" required spellcheck="false" autocomplete="off"></label>
+          <details class="adv"><summary>Target and calldata</summary>
+            <div class="grid2">
+              <label>Target <input name="target" spellcheck="false" autocomplete="off"></label>
+              <label>Calldata <input name="data" spellcheck="false" autocomplete="off"></label>
+            </div>
+          </details>
+          <div class="actions"><button class="btn primary" type="submit">Find edges</button><span class="status" id="s-edge" role="status"></span></div>
+        </form>
+      </div>
+      <div class="results">
+        <div class="log" id="l-edge" aria-live="polite"></div>
+        <div id="o-edge" class="out"></div>
+        <div class="empty" data-ghost="Verdict,Edges,CLI command"><p>No edges probed yet. For <b>B</b>, ChallengeSponsor approves a reserve exactly equal to B's remaining budget and declines one wei more.</p>
+          <button class="btn" type="button" data-run="edge:B">Probe B</button></div>
       </div>
     </section>
 
     <!-- Attribute -->
-    <section class="panel" data-panel="attribute" role="tabpanel" aria-label="Who paid" hidden>
+    <section class="panel" id="p-attribute" data-panel="attribute" role="tabpanel" aria-labelledby="t-attribute" hidden>
       <div class="side">
-        <div class="box box-pad">
-          <h3>Who really paid?</h3>
-          <p class="q">A declined <code>0x53</code> tx is still mined, and its receipt still names the sponsor as payer. Lanes decides from state: balances and nonce at N-1 vs N, the fee and the quota. If neither explanation fits, it says <b>UNRESOLVED</b>.</p>
-          <div class="samples" data-for="attribute">
-            <p class="lbl">Examples</p>
-            <button type="button" data-sample="all"><span>Our 5 boundary txs<span class="sub">declined, tamper, control, revert, direct</span></span><span class="tag ro">5 txs</span></button>
-            <button type="button" data-sample="declined"><span>C declined<span class="sub">receipt says sponsor, C paid</span></span><span class="tag bad">sender</span></button>
-            <button type="button" data-sample="fees"><span>Same call, two fees<span class="sub">10 gwei vs 2 gwei</span></span><span class="tag ro">2 txs</span></button>
-          </div>
+        <div class="intro-box">
+          <h2>Who paid</h2>
+          <p class="q">A declined <code>0x53</code> transaction is still mined, and its receipt still names the sponsor as payer. This decides from
+            state instead: balances and nonce at N&#8209;1 and N, the fee and the quota. When neither explanation fits, it reports <b>UNRESOLVED</b>.</p>
         </div>
-        <form id="f-attribute" class="box box-pad form">
-          <label>Tx hashes <small>one per line</small><textarea name="tx" rows="5" required spellcheck="false"></textarea></label>
-          <div class="actions"><button class="btn primary" type="submit">Attribute</button><span class="status" id="s-attribute"></span></div>
+        <div class="samples" data-for="attribute">
+          <p class="lbl">Examples</p>
+          <button type="button" data-sample="all"><span>Five boundary txs<span class="sub">declined, tamper, control, revert, direct</span></span><span class="tag ro">5 txs</span></button>
+          <button type="button" data-sample="declined"><span>C declined<span class="sub">receipt names the sponsor, C paid</span></span><span class="tag bad">sender</span></button>
+          <button type="button" data-sample="fees"><span>Same call, two fees<span class="sub">signed at 10 gwei and at 2 gwei</span></span><span class="tag ro">2 txs</span></button>
+        </div>
+        <form id="f-attribute" class="form" novalidate>
+          <label>Transaction hashes <small>one per line</small><textarea name="tx" rows="5" required spellcheck="false"></textarea></label>
+          <div class="actions"><button class="btn primary" type="submit">Attribute</button><span class="status" id="s-attribute" role="status"></span></div>
         </form>
       </div>
       <div class="results">
         <div class="log" id="l-attribute" aria-live="polite"></div>
         <div id="o-attribute" class="out"></div>
-        <div class="empty"><h4>No tx attributed yet</h4><p>C's declined tx names ChallengeSponsor as payer in its receipt. The balance moved on C.</p>
-          <button class="btn" type="button" data-run="attribute:declined">Attribute C's tx</button></div>
+        <div class="empty" data-ghost="Outcome,Sender and payer,Fee and quota,CLI command"><p>No transaction attributed yet. C's declined transaction names ChallengeSponsor as payer in its receipt, but the balance that moved is C's.</p>
+          <button class="btn" type="button" data-run="attribute:declined">Attribute C's transaction</button></div>
       </div>
     </section>
 
     <!-- Watch -->
-    <section class="panel" data-panel="watch" role="tabpanel" aria-label="Pool watch" hidden>
+    <section class="panel" id="p-watch" data-panel="watch" role="tabpanel" aria-labelledby="t-watch" hidden>
       <div class="side">
-        <div class="box box-pad">
-          <h3>Is the pool about to stop?</h3>
-          <p class="q">Locked balance against the water level, the gas-price cap, a pending exit, burn rate and runway measured from chain history, and quota left per sender.</p>
-          <div class="samples" data-for="watch">
-            <p class="lbl">Examples</p>
-            <button type="button" data-sample="challenge"><span>ChallengeSponsor<span class="sub">with A, B, C quotas</span></span><span class="tag warn">2.5% headroom</span></button>
-            <button type="button" data-sample="faucet"><span>FaucetSponsor<span class="sub">public faucet pool</span></span><span class="tag ok">funded</span></button>
-          </div>
+        <div class="intro-box">
+          <h2>Pool</h2>
+          <p class="q">The sponsor's locked balance against the registry water level, its gas-price cap, any pending exit, the burn rate and runway
+            measured from recent blocks, and the quota left for each sender.</p>
         </div>
-        <form id="f-watch" class="box box-pad form">
+        <div class="samples" data-for="watch">
+          <p class="lbl">Examples</p>
+          <button type="button" data-sample="challenge"><span>ChallengeSponsor<span class="sub">A, B and C; C was never granted quota</span></span><span class="tag bad">alert</span></button>
+          <button type="button" data-sample="faucet"><span>FaucetSponsor<span class="sub">public faucet pool</span></span><span class="tag ok">funded</span></button>
+        </div>
+        <form id="f-watch" class="form" novalidate>
           <label>Sponsor <input name="sponsor" required spellcheck="false" autocomplete="off"></label>
           <label>Senders <small>optional, for quota</small><textarea name="senders" rows="3" spellcheck="false"></textarea></label>
-          <label class="inline-check" style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="auto" style="width:auto"> Refresh every 30 s</label>
-          <div class="actions"><button class="btn primary" type="submit">Read pool</button><span class="status" id="s-watch"></span></div>
+          <label class="check"><input type="checkbox" name="auto"> Refresh every 30 seconds</label>
+          <div class="actions"><button class="btn primary" type="submit">Read pool</button><span class="status" id="s-watch" role="status"></span></div>
         </form>
       </div>
       <div class="results">
         <div class="log" id="l-watch" aria-live="polite"></div>
         <div id="o-watch" class="out"></div>
-        <div class="empty"><h4>No pool read yet</h4><p>ChallengeSponsor holds about 10 PROS above its ~400 PROS water level. Fine at today's burn; a cap raise would stop it.</p>
+        <div class="empty" data-ghost="Status,Locked balance vs water level,Quota per sender,CLI command"><p>No pool read yet. ChallengeSponsor holds about 10 PROS above its estimated 400 PROS water level.</p>
           <button class="btn" type="button" data-run="watch:challenge">Read ChallengeSponsor</button></div>
       </div>
     </section>
 
     <!-- Verify -->
-    <section class="panel" data-panel="verify" role="tabpanel" aria-label="Verify proof" hidden>
+    <section class="panel" id="p-verify" data-panel="verify" role="tabpanel" aria-labelledby="t-verify" hidden>
       <div class="side">
-        <div class="box box-pad">
-          <h3>Don't trust our proof. Re-derive it.</h3>
-          <p class="q">Every on-chain claim in <a href="https://github.com/hackid02/pharos-lanes/blob/main/SUBMISSION_PROOF.md">SUBMISSION_PROOF.md</a> is also in
-            <a href="https://github.com/hackid02/pharos-lanes/blob/main/evidence/claims.json"><code>claims.json</code></a>: receipt status, fee bearer, exact fee, balance and quota deltas, and slots that must or must not change. This re-reads all of it from the chain, now.</p>
-          <div class="actions"><button class="btn primary" id="b-verify" type="button">Verify all claims</button><span class="status" id="s-verify"></span></div>
+        <div class="intro-box">
+          <h2>Proof</h2>
+          <p class="q">Each on-chain claim in <a href="https://github.com/hackid02/pharos-lanes/blob/main/SUBMISSION_PROOF.md">SUBMISSION_PROOF.md</a> is recorded in
+            <a href="https://github.com/hackid02/pharos-lanes/blob/main/evidence/claims.json"><code>claims.json</code></a>: receipt status, fee bearer, exact fee,
+            balance and quota deltas, and the slots that must or must not change. This re-reads every one from the chain.</p>
         </div>
+        <div class="actions"><button class="btn primary" id="b-verify" type="button">Verify all claims</button><span class="status" id="s-verify" role="status"></span></div>
       </div>
       <div class="results">
         <div class="log" id="l-verify" aria-live="polite"></div>
         <div id="o-verify" class="out"></div>
-        <div class="empty"><h4 id="claims-count">Claims not checked yet</h4><p>Boundaries, the B control, the before/after fix and the guarded sends: each one re-derived from receipts, balances, quota and raw storage at N-1 vs N.</p></div>
+        <div class="empty" data-ghost="Result,Claims,CLI command"><p id="claims-count">Claims not checked yet.</p><p>The boundaries, the B control, the before and after fix, and the guarded sends, each re-derived from receipts, balances, quota and raw storage at N&#8209;1 and N.</p></div>
       </div>
     </section>
   </section>
-
-  <footer class="wrap foot">
-    <span>Same results in a terminal: <code>npx pharos-lanes audit | preflight | send | check | watch | attribute | verify</code></span>
-    <span>Pharos Atlantic (688689) · <a href="https://github.com/hackid02/pharos-lanes">source</a> · Build Gasless on Pharos, Track 2</span>
-  </footer>
 </main>
+
+<footer class="wrap foot">
+  <span>pharos-lanes <span id="ver">0.5.0</span> · MIT</span>
+  <span><a href="https://github.com/hackid02/pharos-lanes">Source</a> · <a href="https://www.npmjs.com/package/pharos-lanes">npm</a> · <a href="https://github.com/hackid02/pharos-lanes/blob/main/SUBMISSION_PROOF.md">Submission proof</a></span>
+  <span>Pharos Atlantic, chain 688689 · Build Gasless on Pharos, Track 2</span>
+</footer>
 <script type="module" src="app.js"></script>
 </body>
 </html>

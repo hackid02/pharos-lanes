@@ -2,103 +2,109 @@
 
 [![npm](https://img.shields.io/npm/v/pharos-lanes)](https://www.npmjs.com/package/pharos-lanes)
 [![CI](https://github.com/hackid02/pharos-lanes/actions/workflows/ci.yml/badge.svg)](https://github.com/hackid02/pharos-lanes/actions/workflows/ci.yml)
-[![Inspector](https://img.shields.io/badge/live-Lanes%20Inspector-0f766e)](https://hackid02.github.io/pharos-lanes/)
+[![Inspector](https://img.shields.io/badge/Inspector-live-555)](https://hackid02.github.io/pharos-lanes/)
 
-**Preflight, sponsor-policy audit, parallel-safety, guarded send, pool monitoring and fee attribution for sponsored
-(`0x53`) transactions on Pharos Atlantic** (chain 688689). CLI, library and browser Inspector.
+Diagnostics for sponsored (`0x53`) transactions on Pharos Atlantic (chain 688689). Lanes checks a sponsor contract
+against the starter kit's policy rules, tells you whether a sponsored call will be approved, revert or be declined
+before you sign it, finds which storage slots force sponsored transactions to run one after another, and after a
+transaction is mined, works out from state who paid the fee. It ships as a CLI, a library, a drop-in for the starter
+kit's Track 2 guard, and a [browser Inspector](https://hackid02.github.io/pharos-lanes/).
 
-> **One line of sponsor code can serialize every sponsored tx on Pharos.** A policy that bumps a global counter in
-> `willPay` puts every sender in one queue and gives up parallel execution. Lanes **traces the deployed `willPay`
-> opcode by opcode** (locally, cross-checked against the node, because `debug_traceCall` is blocked on the public RPC) and
-> **proves** which slots it writes. It checks every rule in the starter kit's `SPONSOR_POLICY_NOTES` the same way:
-> no clock reads, no external calls, identity, canonical `true`, gas cap. We deployed a bad sponsor and its fix, and the
-> chain shows the flip: **SERIALIZED → PARALLEL-SAFE** ([before](https://atlantic.pharosscan.xyz/address/0x0d53E57c39b9b7E38CA1FbFb8a9528Cba7EC90fA) /
-> [after](https://atlantic.pharosscan.xyz/address/0x7776Ae8a16DF6cFA8B97Bc30909a88a0eE1d92a3), both verified).
+Submission for Build Gasless on Pharos, Track 2 (preflight tool / SDK). On-chain proof: [SUBMISSION_PROOF.md](SUBMISSION_PROOF.md).
 
-### ▶ [Open the Lanes Inspector](https://hackid02.github.io/pharos-lanes/)
+```bash
+npx pharos-lanes preflight --sender 0x53F494772e05f3E967ca8d739f6395D76cD43B3A
+```
 
-The same library in your browser against the public RPC, with one-click samples. Read-only: it asks for addresses, never keys.
+[![Lanes Inspector showing a serialized sponsor: one written slot crosses every sender's lane](docs/inspector-serialized.png)](https://hackid02.github.io/pharos-lanes/)
 
-[![Lanes Inspector: a serialized sponsor, with a shared written slot crossing every sender's lane](docs/inspector-serialized.png)](https://hackid02.github.io/pharos-lanes/)
+<details><summary>Policy audit, quota edges and fee attribution in the Inspector</summary>
 
-<details><summary>More screenshots: policy audit, who paid</summary>
+![Policy audit of FaucetSponsor: the determinism rule fails because willPay executes TIMESTAMP](docs/inspector-audit.png)
 
-![Policy audit of FaucetSponsor: FAIL on Deterministic, it reads TIMESTAMP and writes a different value a day later](docs/inspector-audit.png)
+![Quota edges for B: gasLimit 300000 approved and 300001 declined; a reserve equal to the budget approved and 1 wei more declined](docs/inspector-edges.png)
 
-![Who paid: five boundary txs, two declined with the sender paying](docs/inspector-who-paid.png)
+![Who paid for the five boundary transactions: two declined with the sender paying, one sponsored, one sponsored and reverted, one direct](docs/inspector-who-paid.png)
 
 </details>
 
-> Build Gasless on Pharos, **Track 2 (preflight tool / SDK)**. Proof: [SUBMISSION_PROOF.md](SUBMISSION_PROOF.md).
+## What it found on Atlantic
 
-## For reviewers: criteria → evidence
+1. **The starter kit's Track 2 guard refuses every ChallengeSponsor call.** `SponsoredPreflightGuard` estimates gas
+   without the sponsor's gas ceiling, the estimate trips ChallengeSponsor's 300,000 gas cap, and the guard returns
+   `SPONSORED_ESTIMATE_FAILED` for valid and invalid calls alike. The Track 3 agent loop inherits it.
+   `pharos-lanes/kit` replaces it with one import ([comparison](evidence/kit-guard-compare.md)).
+2. **The public FaucetSponsor reads `block.timestamp` inside `willPay`**, which the kit's policy notes advise against.
+   Replayed a day later, the same call writes a different value to the same slot ([audit](evidence/audit-faucet.md)).
+3. **Signing at `eth_gasPrice` spends 5× the quota for the same fee.** Quota is reserved at
+   `gasLimit × maxFeePerGas` and not refunded; the fee is `gasUsed × baseFee`. Two mined transactions, identical except
+   for the fee cap, show it ([send-guarded.md](evidence/send-guarded.md)).
 
-| Criterion | What to look at | Re-check it yourself |
-|---|---|---|
-| **Boundary verification** (≥ 2, on-chain, Cat. A/B) | 3 boundaries + B control, each predicted by Lanes **before** sending, 5/5 matched: [SUBMISSION_PROOF.md](SUBMISSION_PROOF.md), [boundary-verification.md](evidence/boundary-verification.md) | `npx pharos-lanes verify evidence/claims.json` → 13/13 |
-| Cat. A: identity / call isolation | C (zero quota) declined, **C paid**; A's gasLimit tamper declined, A paid; spoof probe in every `audit` | claims `B3-c-declined`, `B3b-a-tamper` |
-| Cat. B: fee attribution / quota | Approved-but-reverted call still burns the **full reserve** (44× the gas); only the sender's own slot moves; `eth_gasPrice` signing burns **5×** the quota for the same fee | claims `B1+B2-a-revert`, `B-control`, `send-10gwei`, `send-2gwei` |
-| Wallet-B control | One clean sponsored `run(1)`, payer paid, B's only tx | claim `B-control` |
-| Exact quota edges (free, read-only) | ChallengeSponsor approves gasLimit 300000 and declines 300001; approves a reserve **exactly equal** to B's remaining budget and declines **1 wei more** ([edge-b.md](evidence/edge-b.md), [edge-a.md](evidence/edge-a.md), [edge-c.md](evidence/edge-c.md)) | `npx pharos-lanes edge --sender <addr>` |
-| Initial snapshots + fee-attribution write-up | [snapshot-initial.json](evidence/snapshot-initial.json), [snapshot-final.json](evidence/snapshot-final.json), [attribution.md](evidence/attribution.md) | `npx pharos-lanes attribute <tx>` |
-| **Practical usefulness** | 8 commands covering the whole loop: audit a sponsor → preflight → exact quota edges → guarded send → attribute → watch the pool. `npx`, no clone. **Drop-in for the kit's Track 2 guard** (one import; [kit vs Lanes, live](evidence/kit-guard-compare.md)), [agent skill](skills/pharos-lanes/SKILL.md), library, CI gate, browser Inspector | [Try it in 60 seconds](#try-it-in-60-seconds) |
-| **Independent reproducibility** | One command re-derives every result from chain state: tests, 13 claims, 3 checks, 5 audits, 3 preflights, 2 exact-edge probes, watch | `npm run reproduce` → 16/16 ([last run](evidence/reproduce.md)) |
-| Tests | **Foundry**: 21 Solidity tests (3 fuzz × 512 runs: any two senders conflict on HotSlot, never on Sharded; gas-cap boundary) + 5 **fork tests on live Atlantic** (deployed bytecode = source, live write sets, FaucetSponsor's clock dependence). **JS**: 46 tests, incl. 10 that run the contracts through `audit` / `edge` on an in-memory EVM and 6 for the kit drop-in | `forge test` · `npm run test:fork` · `npm test` · [CI](.github/workflows/ci.yml) runs all + `verify` + `reproduce` |
-| No secrets | Keys only derive addresses (`--env`); nothing in the repo; Inspector never asks for keys | `git grep -i private_key` → names only |
+The full list, with evidence for each, is under [Findings](#findings).
 
-## Try it in 60 seconds
+## Try it
 
-No clone, no keys:
+No clone and no keys. Every command below only reads the chain.
 
 ```bash
+# Policy audit from an opcode trace of the deployed willPay (FaucetSponsor fails on determinism)
 npx pharos-lanes audit --sponsor 0x0873E89858D3B08da1B7Bd63a8846a12FfdB1356 \
-  --senders 0x53F494772e05f3E967ca8d739f6395D76cD43B3A,0x03582AC4EFc6603D419700d297664E9a7B440d13       # ⛔ FaucetSponsor reads TIMESTAMP
-npx pharos-lanes preflight --sender 0x53F494772e05f3E967ca8d739f6395D76cD43B3A                        # 14 checks → GO / WARN / BLOCK
+  --senders 0x53F494772e05f3E967ca8d739f6395D76cD43B3A,0x03582AC4EFc6603D419700d297664E9a7B440d13
+
+# Parallel safety: HotSlotSponsor writes one global slot, so senders serialize (exit 2)
 npx pharos-lanes check --sponsor 0x0d53E57c39b9b7E38CA1FbFb8a9528Cba7EC90fA \
-  --senders 0x53F494772e05f3E967ca8d739f6395D76cD43B3A,0x03582AC4EFc6603D419700d297664E9a7B440d13 --history 0   # ⛔ SERIALIZED (exit 2)
-npx pharos-lanes attribute 0xb82510ae5c6e4a8b609fb119d13e499004ddb166cdd673b95ad0412bca4ad33c         # ⛔ declined: the SENDER paid
-npx pharos-lanes watch --sponsor 0xfa219F1493D5ee63cEbC266327E40F0A299D431B                           # pool health + runway
+  --senders 0x53F494772e05f3E967ca8d739f6395D76cD43B3A,0x03582AC4EFc6603D419700d297664E9a7B440d13 --history 0
+
+# Who paid: C's transaction was declined, the receipt names the sponsor, and C paid
+npx pharos-lanes attribute 0xb82510ae5c6e4a8b609fb119d13e499004ddb166cdd673b95ad0412bca4ad33c
+
+# Exact quota edges: gas cap and remaining budget, to the wei
+npx pharos-lanes edge --sender 0x2B5fEfBbF8CE839b615252FDfC51A2644ed23eC4
 ```
 
-Then re-derive **everything** we claim:
+To re-derive every result in this repository from chain state (about 10 minutes, nothing is sent):
 
 ```bash
 git clone https://github.com/hackid02/pharos-lanes && cd pharos-lanes && npm ci
-npm run reproduce                    # ≈10 min, no keys, nothing sent → ✅ 16/16 reproduced
-npm run reproduce -- --env .env      # + read-only preflight of YOUR OWN A/B/C (PRIVATE_KEY_A/B/C)
+npm run reproduce
 ```
 
-## What we found on Atlantic
+The last run is in [evidence/reproduce.md](evidence/reproduce.md): 16 of 16 steps reproduced.
 
-| # | Finding | Proof |
+## For reviewers
+
+| Criterion | Where | How to check |
 |---|---|---|
-| 1 | A sponsor that bumps a global counter **serializes every sender**. Lanes proves the shared write two independent ways: the `willPay` opcode trace (SSTORE slot 0 for every sender) and the storage diff N-1 → N of real txs. The fixed version (per-sender mapping + event) is parallel-safe | [audit-hotslot.md](evidence/audit-hotslot.md), [audit-sharded.md](evidence/audit-sharded.md), claims `hotslot-*`, `sharded-*` |
-| 2 | **The public FaucetSponsor breaks the kit's own determinism rule:** its `willPay` executes `TIMESTAMP` (its *daily* allowance). Replayed one day later, it writes a different value to the same per-sender slot, so quota accounting depends on which block includes the tx. It is still parallel-safe (all writes per-sender). ChallengeSponsor passes every rule | [audit-faucet.md](evidence/audit-faucet.md), [audit-challenge.md](evidence/audit-challenge.md) |
-| 3 | **`eth_gasPrice` is not the fee.** The kit signs at `max(eth_gasPrice, baseFee)` = 10 gwei, but the fee is `gasUsed × 1 gwei`. Quota is reserved at `gasLimit × maxFeePerGas` and never refunded, so the same call burns **5× the quota** at 10 gwei vs 2 gwei, for the identical fee. Lanes now signs at `2 × baseFee + tip` and warns otherwise | [send-guarded.md](evidence/send-guarded.md), claims `send-10gwei`, `send-2gwei` |
-| 4 | An approved call whose target **reverts still burns the full reserve**: A's `run(0)` used 0.000034 PROS of gas but cost 0.0015 PROS of quota (**44×**) | claim `B1+B2-a-revert` |
-| 5 | A **declined** `0x53` receipt still has `payer: <sponsor>` although the sender paid. Never attribute fees from that field | [attribution.md](evidence/attribution.md) |
-| 6 | The gas-price refusal is **`errcode: 165`** on Atlantic (the kit's table says 160), confirmed by a raw `0x53` send and by the node's own sponsored `eth_call`. Other teams found this too | [errcode-probe-gasprice.json](evidence/errcode-probe-gasprice.json) |
-| 7 | ChallengeSponsor sits **~10 PROS above its ~400 PROS water level** (2.5 % headroom). Fine at the burn we measured during our sends (~33,000 h runway), but a cap raise would stop it | `pharos-lanes watch` ([snapshot](evidence/send-guarded.md)) |
-| 8 | **The kit's Track 2 `SponsoredPreflightGuard` refuses every ChallengeSponsor call**, good or bad, with `SPONSORED_ESTIMATE_FAILED`: it estimates gas without the sponsor's gas ceiling, so the node's default ceiling trips ChallengeSponsor's 300k cap (`GasLimitTooHigh`) and the sponsored estimate reverts. The kit's own `sponsored_step.mjs` passes the ceiling; the guard (and the Track 3 agent loop built on it) does not. `pharos-lanes/kit` is a one-import fix | [kit-guard-compare.md](evidence/kit-guard-compare.md) |
+| Boundary verification: 2 or more on-chain, categories A and B | Three boundaries and the wallet-B control, each predicted by `preflight` before sending; 5 of 5 predictions matched. [SUBMISSION_PROOF.md](SUBMISSION_PROOF.md), [boundary-verification.md](evidence/boundary-verification.md) | `npx pharos-lanes verify evidence/claims.json` (13 claims) |
+| Category A, identity and call isolation | C, with no quota, is declined and pays its own gas. A's tampered gasLimit is declined and A pays. Every `audit` includes a sender-spoof probe | claims `B3-c-declined`, `B3b-a-tamper` |
+| Category B, fee attribution and quota | An approved call that reverts still spends the full reserve, 44 times its gas cost. Only the sender's own quota slot changes | claims `B1+B2-a-revert`, `B-control`, `send-10gwei`, `send-2gwei` |
+| Wallet-B control | One sponsored `run(1)`, paid by the sponsor; B's only transaction | claim `B-control` |
+| Quota edges (read-only) | gasLimit 300,000 approved and 300,001 declined; a reserve equal to B's remaining budget approved and 1 wei more declined | [edge-b.md](evidence/edge-b.md), `npx pharos-lanes edge` |
+| Snapshots and fee-attribution write-up | [snapshot-initial.json](evidence/snapshot-initial.json), [snapshot-final.json](evidence/snapshot-final.json), [attribution.md](evidence/attribution.md) | `npx pharos-lanes attribute <tx>` |
+| Practical use | Eight commands on npm, a drop-in for the kit's guard, a CI gate, an agent skill, a library and a browser Inspector | [Try it](#try-it) |
+| Reproducibility | `npm run reproduce` re-runs the tests, the 13 claims, 3 parallel-safety checks, 5 audits, 3 preflights, 2 edge probes and the pool monitor | [last run](evidence/reproduce.md), [CI](.github/workflows/ci.yml) |
+| Tests | 21 Foundry tests (3 fuzz tests at 512 runs), 5 fork tests against live Atlantic, 46 JavaScript tests | `forge test`, `npm run test:fork`, `npm test` |
+| Secrets | Keys are read from an env file to derive addresses, and to sign in `send`. None are in the repository; the Inspector takes addresses only | `git grep -i private_key` |
 
 ## Commands
 
-| Command | Question it answers | Exit codes |
+| Command | Answers | Exit codes |
 |---|---|---|
-| `audit --sponsor <addr> --senders <a,b>` | Does this sponsor follow the kit's policy rules? (from an opcode trace, not source) | `0` PASS · `3` WARN · `4` FAIL |
-| `preflight --sender <addr>` | Should I sign this sponsored tx? | `0` GO · `3` WARN · `4` BLOCK |
-| `send --sender A [--broadcast]` | Preflight, sign exactly what was checked, send, and say who paid | `0` sent + matched · `4` refused · `8` prediction wrong |
-| `check --senders <a,b,…>` | Will my users share a lane? | `0` safe / at-risk · `2` SERIALIZED |
-| `watch --sponsor <addr> [--interval 30]` | Is the pool about to stop sponsoring? | `0` ok · `3` warn · `4` alert |
-| `attribute <tx>[,<tx>…]` | Who **really** paid for a mined tx? | `0` · `5` if any is UNRESOLVED |
-| `edge --sender <addr>` | Exactly where does the sponsor flip from yes to no? (gas cap, budget to the wei) | `0` edges match the rule · `7` not |
-| `verify [claims.json]` | Do these committed claims still hold on-chain? | `0` all hold · `6` mismatch |
+| `audit --sponsor <addr> --senders <a,b>` | Does the deployed `willPay` follow the kit's policy rules? | 0 pass, 3 warn, 4 fail |
+| `preflight --sender <addr>` | Should this sponsored call be signed? | 0 go, 3 warn, 4 block |
+| `check --senders <a,b,...>` | Do these senders share a written slot through this sponsor? | 0 safe or at risk, 2 serialized |
+| `edge --sender <addr>` | Where exactly does the sponsor's answer change? | 0 edges match the rule, 7 otherwise |
+| `send --sender A [--broadcast]` | Preflight, sign what was checked, send, and attribute the result | 0 sent and matched, 4 refused, 8 outcome differed |
+| `attribute <tx>[,<tx>...]` | Who paid for a mined transaction? | 0, or 5 if any is unresolved |
+| `watch --sponsor <addr>` | Will the sponsor pool keep sponsoring? | 0 ok, 3 warn, 4 alert |
+| `verify [claims.json]` | Do the committed claims still hold on chain? | 0 all hold, 6 mismatch |
 
-Every command takes `--json` and `--md` (`watch --interval --json` streams NDJSON). Senders can be addresses, or
-`A`,`B`,`C` with an env file of `PRIVATE_KEY_A/B/C` (`--env`). Keys only derive addresses, except in `send`, which
-signs locally. They are never sent or printed.
+Every command accepts `--json` and `--md`. Senders can be addresses, or `A`, `B`, `C` read from an env file with
+`PRIVATE_KEY_A/B/C` (`--env`). Keys only derive addresses, except in `send`, which signs locally. They are never sent
+or printed. Defaults: ChallengeSponsor as the sponsor, ReferenceApp `run(1)` as the call, the public Atlantic RPC
+(override with `--rpc` or `PHAROS_RPC_URL`).
 
-### `audit`: the kit's sponsor rules, checked against what the bytecode actually does
+### audit
 
 ```
 Audit  sponsor 0x0D46093dbE0a8DD278e4109c771449EAb04F6cCD (RuleBreakerSponsor)
@@ -114,29 +120,29 @@ Audit  sponsor 0x0D46093dbE0a8DD278e4109c771449EAb04F6cCD (RuleBreakerSponsor)
   ⚠️  value           a call carrying value 1 wei is APPROVED
 ```
 
-How: `eth_createAccessList` gives the exact accounts and slots `willPay` touches. Lanes fetches that state at the same
-block, runs `willPay` in a local EVM (ethereumjs, Cancun) with an opcode hook, and **requires the result to equal the
-node's own `eth_call`**. A diverged trace is reported and never used. The hook sees every SSTORE (including same-value
-rewrites and writes a decline rolls back, which still join the write set), every clock or block read and every call.
-Proxies are handled: a DELEGATECALL into the implementation runs in the sponsor's own storage and is not an
-external call. When `willPay` reads the clock, it is replayed one day later to show whether the decision, the slots or
-the values change.
+`debug_traceCall` is not available on the public RPC, so Lanes traces locally. `eth_createAccessList` returns the
+accounts and slots `willPay` touches; Lanes fetches that state at the same block, runs `willPay` in an ethereumjs EVM
+with an opcode hook, and uses the trace only if its result equals the node's own `eth_call`. The hook sees every
+SSTORE (including same-value rewrites, and writes a decline rolls back, which still join the write set), every clock
+or block read and every external call. A DELEGATECALL into a proxy implementation runs in the sponsor's storage and
+counts as the sponsor's own code. When `willPay` reads the clock, the call is replayed one day later to show what
+changes.
 
-| Rule (SPONSOR_POLICY_NOTES) | ChallengeSponsor | FaucetSponsor | HotSlot (before) | Sharded (after) | RuleBreaker |
+| Rule from `SPONSOR_POLICY_NOTES` | ChallengeSponsor | FaucetSponsor | HotSlot | Sharded | RuleBreaker |
 |---|---|---|---|---|---|
-| Trust `msg.sender` (identity) | ✅ | ✅ | ✅ | ✅ | ⛔ |
-| Canonical `true` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Deterministic (no clock / block reads) | ✅ | ⛔ TIMESTAMP | ✅ | ✅ | ⛔ |
-| No external calls | ✅ | ✅ (proxy) | ✅ | ✅ | ⛔ |
-| Don't serialise your payer | ✅ | ✅ | ⛔ slot 0 | ✅ | ⛔ slots 0, 1 |
-| Cap `ctx.gasLimit` | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
-| Decline value-bearing calls | ✅ | ⚠️ | ⚠️ | ✅ | ⚠️ |
-| **Verdict** | **PASS** | **FAIL** | **FAIL** | **PASS** | **FAIL** |
+| Trust `msg.sender` | pass | pass | pass | pass | fail |
+| Return the canonical `true` | pass | pass | pass | pass | pass |
+| No clock or block reads | pass | fail (TIMESTAMP) | pass | pass | fail |
+| No external calls | pass | pass (proxy) | pass | pass | fail |
+| No slot shared across senders | pass | pass | fail (slot 0) | pass | fail (slots 0, 1) |
+| Cap `ctx.gasLimit` | pass | pass | warn | pass | warn |
+| Decline calls with value | pass | warn | warn | pass | warn |
+| Verdict | PASS | FAIL | FAIL | PASS | FAIL |
 
-Reports: [audit-challenge.md](evidence/audit-challenge.md) · [audit-faucet.md](evidence/audit-faucet.md) ·
-[audit-hotslot.md](evidence/audit-hotslot.md) · [audit-sharded.md](evidence/audit-sharded.md) · [audit-rulebreaker.md](evidence/audit-rulebreaker.md)
+Reports: [ChallengeSponsor](evidence/audit-challenge.md), [FaucetSponsor](evidence/audit-faucet.md),
+[HotSlot](evidence/audit-hotslot.md), [Sharded](evidence/audit-sharded.md), [RuleBreaker](evidence/audit-rulebreaker.md).
 
-### `preflight`: 14 checks before you sign
+### preflight
 
 ```
   ✅ Sender activated  nonce 7, balance 0.01972337 PROS
@@ -149,51 +155,25 @@ Reports: [audit-challenge.md](evidence/audit-challenge.md) · [audit-faucet.md](
 
 | # | Check | Catches |
 |---|---|---|
-| 1 | Chain | wrong RPC |
-| 2 | Sender activated | `0x53` from an account that doesn't exist yet |
-| 3 | Payer type | EOA payer (needs a payer signature) vs contract payer |
-| 4 | Fee floor + **quota per call** | `maxFeePerGas` below base fee; **over 4 × baseFee** (each call burns N× the quota it costs) |
+| 1 | Chain | the wrong RPC |
+| 2 | Sender activated | a `0x53` transaction from an account that does not exist yet |
+| 3 | Payer type | an EOA payer, which needs a payer signature, against a contract payer |
+| 4 | Fee floor and quota per call | `maxFeePerGas` below the base fee, or above 4 × base fee (each call reserves several times what it costs) |
 | 5 | Payer exit | `TX_SPONSOR_WITHDRAW_PENDING` |
-| 6 | Gas-price cap | `TX_SPONSOR_GASPRICE_TOO_HIGH` (**errcode 165** on Atlantic), unregistered payer (cap 0) |
+| 6 | Gas-price cap | `TX_SPONSOR_GASPRICE_TOO_HIGH` (errcode 165 on Atlantic), or a payer with no cap registered |
 | 7 | Water level | `TX_SPONSOR_BELOW_WATER_LEVEL`, estimated as `cap × 2e10` gas |
-| 8 | Gas sizing | out-of-gas (still burns quota) and `gasLimit` bloat; recommends `estimate × 1.2` |
-| 9 | Sponsor decision | `willPay` as the real sender, plus the sponsor's `checkPayment` reason when it has one |
-| 10 | Quota headroom | budget vs reservation, calls left (`remainingBudgetWei` sponsors) |
-| 11 | Target call | revert + decoded reason, and whether the sponsor would still charge for it |
-| 12 | Node simulation | `eth_call` with `payer`/`payerData`: the node runs `willPay` + the call itself, and any disagreement is flagged |
-| 13 | **Sponsor policy** | opcode trace of this sender's `willPay`: clock reads / external calls make the preview unreliable |
-| 14 | **Parallel safety** | shared written slots vs peers, the trace's exact write set, and real txs through the sponsor |
+| 8 | Gas sizing | out-of-gas (which still spends quota) and an inflated gasLimit; recommends estimate × 1.2 |
+| 9 | Sponsor decision | `willPay` called as the sender, with the sponsor's `checkPayment` reason when it has one |
+| 10 | Quota headroom | budget against the reserve, and calls left |
+| 11 | Target call | a revert with its decoded reason, and whether the sponsor would still charge for it |
+| 12 | Node simulation | `eth_call` with `payer` and `payerData`, run by the node; any disagreement with checks 5 to 11 is flagged |
+| 13 | Sponsor policy | this sender's `willPay` trace: clock reads or external calls make the preview unreliable |
+| 14 | Parallel safety | written slots shared with peers, from the trace and from real transactions through the sponsor |
 
-### `send`: the guard, in the signing path
+### edge
 
-```bash
-pharos-lanes send --sender A --env .env              # dry run: preflight + signed tx hash, nothing sent
-pharos-lanes send --sender A --env .env --broadcast  # sends only if preflight isn't BLOCK (--force to reproduce a boundary)
-```
-
-It signs **exactly** the plan preflight checked (gasLimit, maxFeePerGas; the mined hash equals the dry-run hash), waits
-for the receipt, attributes it from state and compares the outcome with the prediction:
-`✅ predicted sponsored-success, chain says sponsored-success`. The `0x53` encoder is ported from the starter kit
-(Apache-2.0) and produces byte-identical raw txs (300/300 random txs checked).
-
-### `watch`: the pool monitor
-
-```
-✅ block 34412917 · sponsor 0xfa219F1493D5ee63cEbC266327E40F0A299D431B
-   locked 409.995409875 PROS · water ~400.0 (cap 20.0 gwei) · headroom 9.995409875
-   last 1000 blocks (14 min): spent 0.000068532 PROS, 2 tx(s) with sponsor events · runway ~33302.5 h
-   0x53F4…3B3A quota 0.017858276 PROS (~119 call(s))
-```
-
-Burn rate and runway come from chain history (`lockedBalanceOf` now vs `--window` blocks ago), so you get a rate on
-the first run without waiting. Alerts: registry paused, no cap, exit pending, below water level, under 1 % headroom,
-runway under 24 h, and senders out of quota. `--interval 30 --json` streams NDJSON for a dashboard or pager.
-
-### `edge`: the exact point where the sponsor says no
-
-Free `eth_call`s of `willPay` as the sender, all pinned to one block. It binary-searches the gas cap, then finds a
-gasLimit × maxFeePerGas that equals the remaining budget **to the wei** (approved) and one that is 1 wei more (declined).
-It also prints how many calls the budget covers at the recommended plan.
+`willPay` is called as the sender, every call pinned to the same block. The gas cap is found by binary search; the
+budget edge uses a gasLimit that divides the remaining budget exactly, so the reserve matches it to the wei.
 
 ```
 $ npx pharos-lanes edge --sender 0x2B5fEfBbF8CE839b615252FDfC51A2644ed23eC4
@@ -208,113 +188,154 @@ $ npx pharos-lanes edge --sender 0x2B5fEfBbF8CE839b615252FDfC51A2644ed23eC4
 ✅ Rule: approve iff gasLimit ≤ 300000 and gasLimit × maxFeePerGas ≤ remaining budget (equality approved, +1 wei declined)
 ```
 
-### `check`, `attribute`, `verify`
-
-- **`check`** lists every slot each sender touches, marks it shared or per-sender, and proves written vs read-only from
-  the `willPay` trace and from real txs (storage N-1 → N). A shared written slot means `SERIALIZED`.
-- **`attribute`** decides who paid from the sender's balance and nonce at N-1 vs N, the fee and the sponsor's quota,
-  never from the receipt's `payer` label. If neither explanation fits, it says **UNRESOLVED** and does not guess.
-- **`verify`** re-checks [`evidence/claims.json`](evidence/claims.json) (receipt status, fee bearer, exact fee, balance and
-  quota deltas, named slots that must or must not change) against the chain. [CI runs it on every push](.github/workflows/ci.yml).
-
-## Before → after: the hot slot, fixed
-
-| | [HotSlotSponsor](contracts/HotSlotSponsor.sol) | [ShardedSponsor](contracts/ShardedSponsor.sol) |
-|---|---|---|
-| Metering | `totalSponsored += 1` (slot 0, global) | `usedBySender[msg.sender] += 1` + `emit Sponsored(...)` |
-| Written slots, A and C | slot 0 (shared) + one each | one each, disjoint |
-| `check` | ⛔ SERIALIZED (exit 2) | ✅ PARALLEL-SAFE |
-| `audit` | ⛔ FAIL (write-set, no gas cap, no value check) | ✅ PASS |
-| On-chain (direct `willPay` from A and C) | claims `hotslot-A/C`: slot 0 moves in both | claims `sharded-A/C`: only each sender's own slot moves |
-| Explorer | [0x0d53…90fA](https://atlantic.pharosscan.xyz/address/0x0d53E57c39b9b7E38CA1FbFb8a9528Cba7EC90fA) ✔ verified | [0x7776…92a3](https://atlantic.pharosscan.xyz/address/0x7776Ae8a16DF6cFA8B97Bc30909a88a0eE1d92a3) ✔ verified |
-
-[RuleBreakerSponsor](contracts/RuleBreakerSponsor.sol) ([0x0D46…6cCD](https://atlantic.pharosscan.xyz/address/0x0D46093dbE0a8DD278e4109c771449EAb04F6cCD), verified)
-breaks every rule on purpose, so each `audit` check has a live failing case. None of the three fixtures is funded as a
-payer: they are only ever called directly. Deploy your own copies with `node scripts/deploy-fixtures.cjs .env`.
-
-## Foundry on Atlantic
-
-`forge test` runs the Solidity tests in [test/foundry](test/foundry). They use `vm.record` / `vm.accesses` to get
-`willPay`'s write set, which is exactly the set of slots that joins a sponsored tx's write set on Pharos.
-
-Forking Atlantic doesn't work out of the box: Foundry pins state with EIP-1898 `{"blockHash": …}` params, and the
-Atlantic RPC rejects them (`PARAM_VERIFY_ERROR: failed to parse block hash or number`).
-[`scripts/fork-proxy.mjs`](scripts/fork-proxy.mjs) is a zero-dependency local proxy that rewrites them to block
-numbers, so `forge test --fork-url` and `anvil --fork-url` work against Atlantic. Any team can use it:
+### send
 
 ```bash
-node scripts/fork-proxy.mjs 8546 &     # → http://127.0.0.1:8546
-forge test --match-contract Fork --fork-url http://127.0.0.1:8546 --fork-block-number $(cast block-number --rpc-url https://atlantic.dplabs-internal.com)
-npm run test:fork                      # the same, in one command
+pharos-lanes send --sender A --env .env              # dry run: preflight and the signed transaction hash
+pharos-lanes send --sender A --env .env --broadcast  # sends unless preflight blocks (--force to reproduce a boundary)
 ```
 
-## Drop-in for the starter kit's Track 2 guard
+`send` signs the plan preflight checked (the mined hash equals the dry-run hash), waits for the receipt, attributes it
+and compares the outcome with the prediction. Its `0x53` encoder is ported from the starter kit (Apache-2.0) and
+produces byte-identical raw transactions on 300 random inputs.
 
-Same constructor, same `validateAndSign()`, same result shape, so kit code (including `tracks/03-gasless-agent`)
-works after changing one import:
+### watch
+
+```
+✅ block 34412917 · sponsor 0xfa219F1493D5ee63cEbC266327E40F0A299D431B
+   locked 409.995409875 PROS · water ~400.0 (cap 20.0 gwei) · headroom 9.995409875
+   last 1000 blocks (14 min): spent 0.000068532 PROS, 2 tx(s) with sponsor events · runway ~33302.5 h
+   0x53F4…3B3A quota 0.017858276 PROS (~119 call(s))
+```
+
+The burn rate compares `lockedBalanceOf` now with `--window` blocks ago, so the first run already has a rate. It
+alerts on a paused registry, a missing cap, a pending exit, a balance below the water level, headroom under 1 %,
+runway under 24 hours, and senders out of quota. `--interval 30 --json` streams NDJSON.
+
+### check, attribute, verify
+
+- `check` lists every slot each sender touches, marks it shared or per-sender, and proves written or read-only from
+  the `willPay` trace and from real transactions (storage at N-1 and N). A shared written slot means SERIALIZED.
+- `attribute` decides who paid from the sender's balance and nonce at N-1 and N, the fee and the quota. It does not
+  use the receipt's `payer` field, which names the sponsor even when the sponsor declined. When neither explanation
+  fits, it reports UNRESOLVED.
+- `verify` re-checks [evidence/claims.json](evidence/claims.json) against the chain: receipt status, fee bearer,
+  exact fee, balance and quota deltas, and named slots that must or must not change. CI runs it on every push.
+
+## Drop-in for the starter kit's guard
+
+`pharos-lanes/kit` has the same constructor, method and result shape as the kit's
+`tracks/02-preflight-guard/SponsoredPreflightGuard`:
 
 ```diff
 - import { SponsoredPreflightGuard } from '../02-preflight-guard/preflight_guard.mjs';
 + import { SponsoredPreflightGuard } from 'pharos-lanes/kit';
-  const guard = new SponsoredPreflightGuard(rpc, config);          // the kit's rpc + config, unchanged
+  const guard = new SponsoredPreflightGuard(rpc, config);
   const r = await guard.validateAndSign(wallet, { payer, to, data, value: 0n });
-  // r.approved → r.signed.raw, r.gasPlan, r.lanes (full preflight)   else r.reason, r.detail, r.remediation
+  // approved: r.signed.raw, r.gasPlan, r.lanes (the full preflight). Refused: r.reason, r.detail, r.remediation
 ```
 
-Measured live on the same inputs ([kit-guard-compare.md](evidence/kit-guard-compare.md), dry runs, nothing sent;
-reproduce with `node scripts/kit-compare.mjs --kit <starter-kit>`):
+Both guards on the same inputs, live and without broadcasting ([kit-guard-compare.md](evidence/kit-guard-compare.md),
+`node scripts/kit-compare.mjs --kit <starter-kit>`):
 
-| Scenario | Kit guard | `pharos-lanes/kit` |
+| Call | Kit guard | `pharos-lanes/kit` |
 |---|---|---|
-| A `run(1)` via ChallengeSponsor | refused: `SPONSORED_ESTIMATE_FAILED` | approved, signed (2 × baseFee: ~5× less quota per call) |
-| A `run(0)`: target reverts | refused: `SPONSORED_ESTIMATE_FAILED` | refused: `SPONSORED_SIMULATION_FAILED`, `ZeroInput()` decoded, quota burn named |
-| C: zero budget | refused: `SPONSORED_ESTIMATE_FAILED` | refused: `SPONSOR_DECLINED` (checkPayment: `InsufficientBudget`) |
-| B control | refused: `SPONSORED_ESTIMATE_FAILED` | approved, signed |
-| Unfunded payer | refused: `SPONSOR_POOL_BELOW_WATERMARK` | refused: `SPONSOR_GAS_PRICE_CAP_EXCEEDED` (errcode 165 before inclusion) |
+| A, `run(1)` | refused, `SPONSORED_ESTIMATE_FAILED` | approved and signed, reserving a fifth of the kit's quota |
+| A, `run(0)`, which reverts | refused, `SPONSORED_ESTIMATE_FAILED` | refused, `SPONSORED_SIMULATION_FAILED` with `ZeroInput()` decoded |
+| C, no budget | refused, `SPONSORED_ESTIMATE_FAILED` | refused, `SPONSOR_DECLINED` (`InsufficientBudget`) |
+| B, control | refused, `SPONSORED_ESTIMATE_FAILED` | approved and signed |
+| Unfunded payer | refused, `SPONSOR_POOL_BELOW_WATERMARK` | refused, `SPONSOR_GAS_PRICE_CAP_EXCEEDED` (errcode 165) |
 
-Kit options (`minPoolWatermarkWei`, `maxAllowedGasLimit`) still work. `{ strict: true }` also refuses on WARN, e.g. a
-SERIALIZED or clock-reading sponsor.
+The kit's Track 3 agent loop runs unchanged with only that import replaced. The kit options `minPoolWatermarkWei` and
+`maxAllowedGasLimit` still apply; `{ strict: true }` also refuses on warnings such as a serialized or clock-reading sponsor.
 
-## For AI coding agents
-
-[`skills/pharos-lanes/SKILL.md`](skills/pharos-lanes/SKILL.md) (also shipped in the npm package) tells an agent when to
-run which command, what each exit code means, and the safety rules: never print keys, ask before `--broadcast`, only
-check sponsors you own. Copy it next to the kit's `skills/pharos-sponsored-tx/` so an agent that writes a sponsor
-audits it before it is funded.
-
-## Use it as a gate
-
-- **CI:** [`examples/github-actions/preflight-gate.yml`](examples/github-actions/preflight-gate.yml) fails a PR when a sponsored call would BLOCK or the sponsor serializes senders, and posts the report to the job summary. Add `pharos-lanes audit` the same way to gate a sponsor contract change.
-- **Relayer / app:**
+## Library, CI and agents
 
 ```js
-import { LanesProvider, guardedSend, audit, watchOnce } from 'pharos-lanes';
+import { LanesProvider, audit, guardedSend } from 'pharos-lanes';
 
 const p = new LanesProvider('https://atlantic.dplabs-internal.com');   // retries transient RPC errors
 const a = await audit(p, { sponsor, senders: [alice, bob], calls: [{ to, value: 0n, data }], gasLimit: 150000n, maxFeePerGas: 2n * 10n ** 9n });
 if (a.verdict === 'FAIL') throw new Error('sponsor breaks policy: ' + a.checks.filter(c => c.status === 'fail').map(c => c.id));
 const r = await guardedSend(p, { wallet, sponsor, target: to, data, broadcast: true });
-// r.status: 'refused' | 'mined' | …   r.attribution.feeBearer: 'payer' | 'sender' | 'UNRESOLVED'   r.predictionMatched
+// r.status: 'refused' | 'mined' | ...; r.attribution.feeBearer: 'payer' | 'sender' | 'UNRESOLVED'
 ```
 
-Also exported: `quotaEdge`, `preflight`, `attribute`, `verifyClaims`, `traceWillPay`, `footprint`, `analyze`, `signSponsoredTx`, `encodeWillPay`, `REJECTIONS`.
+Also exported: `preflight`, `quotaEdge`, `attribute`, `verifyClaims`, `traceWillPay`, `footprint`, `analyze`,
+`signSponsoredTx`, `encodeWillPay`, `REJECTIONS`.
+
+- CI: [examples/github-actions/preflight-gate.yml](examples/github-actions/preflight-gate.yml) fails a pull request
+  when a sponsored call would be blocked or the sponsor serializes senders, and writes the report to the job summary.
+- Agents: [skills/pharos-lanes/SKILL.md](skills/pharos-lanes/SKILL.md), shipped in the npm package, tells a coding
+  agent which command to run when, what each exit code means, and its safety rules (never print keys, ask before
+  `--broadcast`, only check sponsors you own). It is meant to sit next to the kit's `skills/pharos-sponsored-tx/`.
+
+## Findings
+
+| # | Finding | Evidence |
+|---|---|---|
+| 1 | A sponsor that increments a global counter in `willPay` serializes every sender. Lanes shows the shared write two ways: the opcode trace (SSTORE to slot 0 for each sender) and the storage diff of real transactions. The same policy with a per-sender mapping and an event is parallel-safe | [audit-hotslot.md](evidence/audit-hotslot.md), [audit-sharded.md](evidence/audit-sharded.md), claims `hotslot-*`, `sharded-*` |
+| 2 | The public FaucetSponsor executes `TIMESTAMP` in `willPay` for its daily allowance. A day later the same call writes a different value to the same per-sender slot, so its accounting depends on which block includes the transaction. Its writes are per-sender, so it stays parallel-safe | [audit-faucet.md](evidence/audit-faucet.md) |
+| 3 | The kit signs at `max(eth_gasPrice, baseFee)`, 10 gwei on Atlantic, while the fee charged is `gasUsed × 1 gwei`. Quota is reserved at `gasLimit × maxFeePerGas` and not refunded, so the same call spends 5× the quota at 10 gwei that it does at 2 gwei. Lanes defaults to 2 × base fee and warns above 4 × | [send-guarded.md](evidence/send-guarded.md), claims `send-10gwei`, `send-2gwei` |
+| 4 | An approved call whose target reverts still spends the full reserve: A's `run(0)` used 0.000034 PROS of gas and 0.0015 PROS of quota | claim `B1+B2-a-revert` |
+| 5 | A declined `0x53` receipt still reports `payer: <sponsor>` although the sender paid | [attribution.md](evidence/attribution.md) |
+| 6 | The gas-price refusal is errcode 165 on Atlantic; the kit's table lists 160. Seen on a raw `0x53` send and on the node's sponsored `eth_call`. Other teams reported the same | [errcode-probe-gasprice.json](evidence/errcode-probe-gasprice.json) |
+| 7 | ChallengeSponsor holds about 10 PROS above its estimated 400 PROS water level, 2.5 % headroom. At the burn measured during our sends that is about 33,000 hours of runway; raising its gas-price cap would put it below the line | `pharos-lanes watch`, [send-guarded.md](evidence/send-guarded.md) |
+| 8 | The kit's Track 2 `SponsoredPreflightGuard` calls `sizeSponsoredGas()` without `estimateGasCeiling`, so every ChallengeSponsor call fails its estimate. The kit's own `lib/sponsored_step.mjs` passes the ceiling | [kit-guard-compare.md](evidence/kit-guard-compare.md) |
+
+## Test fixtures
+
+| | [HotSlotSponsor](contracts/HotSlotSponsor.sol) | [ShardedSponsor](contracts/ShardedSponsor.sol) |
+|---|---|---|
+| Metering | `totalSponsored += 1` (slot 0, shared) | `usedBySender[msg.sender] += 1` and `emit Sponsored(...)` |
+| Slots written by A and C | slot 0, plus one each | one each, disjoint |
+| `check` | SERIALIZED, exit 2 | PARALLEL-SAFE |
+| `audit` | FAIL: shared write, no gas cap, no value check | PASS |
+| On chain, `willPay` called directly by A and C | slot 0 changes in both transactions | only each sender's slot changes |
+| Explorer, verified source | [0x0d53…90fA](https://atlantic.pharosscan.xyz/address/0x0d53E57c39b9b7E38CA1FbFb8a9528Cba7EC90fA) | [0x7776…92a3](https://atlantic.pharosscan.xyz/address/0x7776Ae8a16DF6cFA8B97Bc30909a88a0eE1d92a3) |
+
+[RuleBreakerSponsor](contracts/RuleBreakerSponsor.sol) ([0x0D46…6cCD](https://atlantic.pharosscan.xyz/address/0x0D46093dbE0a8DD278e4109c771449EAb04F6cCD))
+breaks each policy rule so every `audit` check has a failing case, and [BudgetSponsor](contracts/BudgetSponsor.sol)
+copies ChallengeSponsor's quota rule for the `edge` tests. None is funded as a payer; they are only called directly.
+Deploy your own copies with `node scripts/deploy-fixtures.cjs .env`.
+
+## Foundry against Atlantic
+
+`forge test` runs the Solidity tests in [test/foundry](test/foundry). They read `willPay`'s write set with
+`vm.record` and `vm.accesses`, the same set of slots that joins a sponsored transaction's write set on Pharos.
+
+Foundry pins forked state with EIP-1898 `{"blockHash": ...}` parameters, which the Atlantic RPC rejects
+(`PARAM_VERIFY_ERROR: failed to parse block hash or number`). [scripts/fork-proxy.mjs](scripts/fork-proxy.mjs) is a
+local proxy with no dependencies that rewrites them to block numbers, so `forge test --fork-url` and
+`anvil --fork-url` work against Atlantic:
+
+```bash
+node scripts/fork-proxy.mjs 8546 &
+forge test --match-contract Fork --fork-url http://127.0.0.1:8546 --fork-block-number $(cast block-number --rpc-url https://atlantic.dplabs-internal.com)
+npm run test:fork    # the same, in one command
+```
 
 ## Why parallel safety matters
 
-From the starter kit's sponsored-tx skill: *"Pharos executes transactions in parallel and detects conflicts per
-contract address and storage slot. Every slot `willPay` touches joins that transaction's read/write set … every
-transaction sponsored by that payer is then serialised"*, and *"`totalSponsored += 1; // one line removes all
-parallelism`"*. Lanes measures that footprint, so you find the hot slot before your users do.
+From the starter kit's sponsored-transaction skill: *"Pharos executes transactions in parallel and detects conflicts
+per contract address and storage slot. Every slot `willPay` touches joins that transaction's read/write set … every
+transaction sponsored by that payer is then serialised"*, with the example *"`totalSponsored += 1; // one line removes
+all parallelism`"*.
 
-## Limits (honest notes)
+## Limitations
 
-- **Trace scope.** `audit` traces the paths your senders and inputs take. A rule broken only on an untested branch
-  (another selector, an admin-set flag) is not seen. Pass more `--senders` / `--data` to cover more paths.
-- **Trace fidelity** depends on the access list covering all state. If a sponsor used a Pharos-specific system
-  contract or precompile, the trace could diverge. Lanes then says so and draws no conclusion (not seen on any sponsor so far).
-- The clock replay assumes untouched future state reads as zero (true for fresh time buckets).
-- Water level is estimated (~2e10 gas × cap, per organizer figures). Its errcode (164 reported by others, 159 in the kit) is not verified by us.
-- Storage diffs of real txs can't see same-value rewrites. The trace can, and is used whenever it matches the node.
-- `--history` replays at N-1 can fail for senders that weren't activated yet. Those txs are skipped.
-- Checks reflect the latest block. Another tx landing first can change the outcome (preflight says so; `send` compares afterwards).
-- The 2 × baseFee default assumes the base fee doesn't more than double before inclusion (it has been flat at 1 gwei on Atlantic).
+- `audit` covers the paths taken by the senders and calldata you pass. A rule broken only on another branch (another
+  selector, an admin flag) is not seen; pass more `--senders` or `--data` to cover it.
+- The local trace depends on the access list covering all state. A sponsor that used a Pharos-specific system contract
+  or precompile could diverge; Lanes then reports the divergence and draws no conclusion. No sponsor tested so far has.
+- The one-day clock replay assumes storage not yet written reads as zero, which holds for fresh time buckets.
+- The water level is an estimate (about 2e10 gas × cap, from organizer figures). Its errcode (164 reported by others,
+  159 in the kit) is not verified here.
+- Storage diffs of real transactions miss same-value rewrites. The trace sees them and is used whenever it matches the node.
+- `--history` replays at N-1 fail for senders that were not yet activated; those transactions are skipped.
+- Every check reflects the latest block. A transaction landing first can change the outcome; `send` compares afterwards.
+- The 2 × base fee default assumes the base fee does not more than double before inclusion. It has stayed at 1 gwei on Atlantic.
+
+## License
+
+MIT. The `0x53` encoder in `src/tx53.ts` is ported from the Pharos starter kit (Apache-2.0).

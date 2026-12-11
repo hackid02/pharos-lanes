@@ -1,7 +1,7 @@
 {
   "name": "pharos-lanes",
   "version": "0.5.0",
-  "description": "Sponsor-policy audit (opcode trace of willPay), preflight, guarded send, parallel-safety, pool monitor, fee attribution and proof verification for Pharos sponsored (0x53) transactions.",
+  "description": "Preflight, sponsor-policy audit, parallel-safety, quota edges and fee attribution for Pharos sponsored (0x53) transactions. CLI, library, starter-kit guard drop-in.",
   "type": "module",
   "bin": {
     "pharos-lanes": "dist/cli.js"
