@@ -12,6 +12,9 @@ kit's Track 2 guard, and a [browser Inspector](https://hackid02.github.io/pharos
 
 Submission for Build Gasless on Pharos, Track 2 (preflight tool / SDK). On-chain proof: [SUBMISSION_PROOF.md](SUBMISSION_PROOF.md).
 
+**72 tests** (46 JavaScript, 21 Foundry, 5 fork tests against live Atlantic) · **`npm run reproduce`: 16 of 16 steps**
+re-derived from the live chain, no keys needed ([last run](evidence/reproduce.md)).
+
 **▶ [Demo video (1:56, narrated, captioned)](https://github.com/hackid02/pharos-lanes/releases/download/demo-v1/lanes-demo.mp4)**: the problem, the four tools on live Atlantic data, the three
 on-chain boundaries, and the starter-kit fix. ([release page](https://github.com/hackid02/pharos-lanes/releases/tag/demo-v1))
 
